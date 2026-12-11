@@ -25,3 +25,11 @@ description: Conventions for building BoondockBase Django REST Framework models,
   - Land ownership: `land:<lat>:<lon>` (TTL: 86400s)
   - Geocoding: `geocode:<normalized_query>` (TTL: 86400s)
   - Nearby dispersed sites: `discover:<lat>:<lon>` (TTL: 43200s)
+
+  
+## Authentication (HttpOnly Cookie JWT)
+- Tokens are issued ONLY as HttpOnly cookies (`boondock_access` on `/`, `boondock_refresh` on `/api/auth/`) via `users.cookies.set_auth_cookies()`. Never return tokens in a JSON body and never store them in `localStorage`.
+- `users.authentication.CookieJWTAuthentication` is the default DRF authentication class and enforces CSRF on unsafe methods. The frontend sends `X-CSRFToken` (from the `csrftoken` cookie set by `GET /api/auth/csrf/`) with `withCredentials: true`.
+- `DEFAULT_PERMISSION_CLASSES` is `IsAuthenticated`; public endpoints must opt out explicitly with `permission_classes = [AllowAny]` (and `authentication_classes = []` when they take no cookie).
+- `AUTH_COOKIE_SECURE` follows `not DEBUG`. `localStorage` is allowed only for non-sensitive public API caches and UI preferences.
+
