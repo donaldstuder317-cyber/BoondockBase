@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="2">
+  <g id="blob">
+    <path d="M120 200 C140 120 260 100 320 150 C390 205 400 300 340 350 C280 400 170 380 130 320 C110 285 108 240 120 200 Z"/>
+    <path d="M150 210 C165 150 255 135 305 172 C360 215 368 290 320 330 C272 368 188 352 158 305 C142 280 140 240 150 210 Z"/>
+    <path d="M185 220 C195 180 255 170 290 195 C325 225 330 275 298 300 C262 325 210 315 192 285 C180 265 178 240 185 220 Z"/>
+    <path d="M220 235 C228 212 262 207 280 224 C298 243 298 268 276 281 C254 293 228 287 220 270 C214 258 214 245 220 235 Z"/>
+  </g>
+  <use href="#blob" transform="translate(360 330) scale(0.8)"/>
+  <use href="#blob" transform="translate(-110 400) scale(0.7)"/>
+</svg>
