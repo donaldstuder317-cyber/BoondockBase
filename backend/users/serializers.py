@@ -1,23 +1,56 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 User = get_user_model()
 
 DUPLICATE_MESSAGE = "An account with that email/username already exists"
+IN_USE_MESSAGE = "Already in use"
+# Keep Django's character rules for usernames; only the unique check is replaced (case-insensitive).
+def no_at_sign(value):
+    """Usernames can't look like emails, or login's email-then-username lookup becomes ambiguous."""
+    if "@" in value:
+        raise serializers.ValidationError("Usernames can't contain @")
+
+
+USERNAME_VALIDATORS = [UnicodeUsernameValidator(), no_at_sign]
 
 
 class UserSerializer(serializers.ModelSerializer):
+    # Placeholders until the Basecamp (Phase 3) and LoadoutItem (Phase 5) models exist.
+    basecamp_count = serializers.SerializerMethodField()
+    gear_item_count = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ("id", "username", "email", "default_vehicle_clearance")
+        fields = (
+            "id",
+            "username",
+            "email",
+            "display_name",
+            "default_vehicle_clearance",
+            "basecamp_count",
+            "gear_item_count",
+        )
         read_only_fields = fields
+
+    def get_basecamp_count(self, obj):
+        return 0  # Phase 3: obj.basecamps.count()
+
+    def get_gear_item_count(self, obj):
+        return 0  # Phase 5: LoadoutItem.objects.filter(basecamp__user=obj).count()
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, style={"input_type": "password"})
-    password_confirm = serializers.CharField(write_only=True, style={"input_type": "password"})
+    password = serializers.CharField(
+        write_only=True, style={"input_type": "password"}, max_length=1024
+    )
+    password_confirm = serializers.CharField(
+        write_only=True, style={"input_type": "password"}, max_length=1024
+    )
 
     class Meta:
         model = User
@@ -31,8 +64,8 @@ class RegisterSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("id",)
         extra_kwargs = {
-            "username": {"validators": []},  # replaced by the case-insensitive check below
-            "email": {"validators": []},
+            "username": {"validators": USERNAME_VALIDATORS},
+            "email": {"validators": []},  # EmailField still validates the format itself
         }
 
     def validate_username(self, value):
@@ -58,4 +91,83 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         validated_data.pop("password_confirm")
-        return User.objects.create_user(**validated_data)  # hashes the password
+        try:
+            with transaction.atomic():
+                return User.objects.create_user(**validated_data)  # hashes the password
+        except IntegrityError:  # lost a race with a concurrent signup (DB constraint is case-insensitive)
+            raise serializers.ValidationError({"username": DUPLICATE_MESSAGE})
+
+
+class LoginSerializer(serializers.Serializer):
+    identifier = serializers.CharField(max_length=254)  # email or username
+    password = serializers.CharField(
+        style={"input_type": "password"}, trim_whitespace=False, max_length=1024
+    )
+
+
+class ProfileUpdateSerializer(serializers.ModelSerializer):
+    """Only these fields are writable. Anything else in the payload is silently ignored.
+
+    Changing username or email (both are login identifiers) requires the current password, so a
+    stolen session cookie alone can't be turned into a permanent identity change.
+    """
+
+    current_password = serializers.CharField(
+        write_only=True,
+        required=False,
+        trim_whitespace=False,
+        max_length=1024,
+        style={"input_type": "password"},
+    )
+
+    class Meta:
+        model = User
+        fields = (
+            "display_name",
+            "username",
+            "email",
+            "default_vehicle_clearance",
+            "current_password",
+        )
+        extra_kwargs = {
+            "username": {"validators": USERNAME_VALIDATORS},
+            "email": {
+                "validators": [],
+                "error_messages": {"invalid": "Enter a valid email address"},
+            },
+        }
+
+    def validate_username(self, value):
+        taken = User.objects.filter(username__iexact=value).exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError(IN_USE_MESSAGE)
+        return value
+
+    def validate_email(self, value):
+        value = value.lower()
+        taken = User.objects.filter(email__iexact=value).exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError(IN_USE_MESSAGE)
+        return value
+
+    def validate(self, attrs):
+        current_password = attrs.pop("current_password", None)
+        changing_identity = any(
+            field in attrs and attrs[field].lower() != getattr(self.instance, field).lower()
+            for field in ("username", "email")
+        )
+        if changing_identity:
+            if not current_password:
+                raise serializers.ValidationError(
+                    {"current_password": "Enter your current password to change your username or email"}
+                )
+            if not self.instance.check_password(current_password):
+                raise serializers.ValidationError({"current_password": "Incorrect password"})
+        return attrs
+
+    def update(self, instance, validated_data):
+        try:
+            with transaction.atomic():
+                return super().update(instance, validated_data)
+        except IntegrityError:  # concurrent change claimed the same username/email
+            raise serializers.ValidationError({"username": IN_USE_MESSAGE})
