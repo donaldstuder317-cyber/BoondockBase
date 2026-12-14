@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import api from '../api/client'
+import api, { setAuthFailureHandler } from '../api/client'
 import { AuthContext } from './authContext'
 
 export default function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
 
-  // On app load: get the CSRF cookie, then ask the server who we are (cookie travels automatically).
   useEffect(() => {
     let active = true
+    // If a session can't be recovered (refresh failed), drop the user; route guards redirect.
+    setAuthFailureHandler(() => {
+      if (active) setUser(null)
+    })
+
+    // On app load: get the CSRF cookie, then ask the server who we are.
     async function bootstrap() {
       try {
         await api.get('/auth/csrf/')
@@ -21,8 +26,10 @@ export default function AuthProvider({ children }) {
       }
     }
     bootstrap()
+
     return () => {
       active = false
+      setAuthFailureHandler(() => {})
     }
   }, [])
 
@@ -32,7 +39,32 @@ export default function AuthProvider({ children }) {
     return data
   }, [])
 
-  const value = useMemo(() => ({ user, loading, register }), [user, loading, register])
+  const login = useCallback(async (identifier, password) => {
+    const { data } = await api.post('/auth/login/', { identifier, password })
+    setUser(data)
+    return data
+  }, [])
+
+  const logout = useCallback(async () => {
+    try {
+      await api.post('/auth/logout/')
+    } catch {
+      // Even if the request fails, end the session in this browser.
+    } finally {
+      setUser(null)
+    }
+  }, [])
+
+  const updateProfile = useCallback(async (changes) => {
+    const { data } = await api.patch('/auth/profile/', changes)
+    setUser(data)
+    return data
+  }, [])
+
+  const value = useMemo(
+    () => ({ user, loading, register, login, logout, updateProfile }),
+    [user, loading, register, login, logout, updateProfile],
+  )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

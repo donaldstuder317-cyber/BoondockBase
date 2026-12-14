@@ -22,11 +22,10 @@ export default function TopoMap({
   return (
     <MapContainer center={center} zoom={zoom} scrollWheelZoom className={className}>
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-        subdomains="abcd"
-        maxZoom={19}
-      />
+  attribution='Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, <a href="http://viewfinderpanoramas.org">SRTM</a> | Map style: &copy; <a href="https://opentopomap.org">OpenTopoMap</a>'
+  url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
+  maxZoom={17}
+/>
       {pins.map((pin) => (
         <CircleMarker
           key={pin.id}
