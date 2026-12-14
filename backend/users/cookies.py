@@ -26,3 +26,14 @@ def set_auth_cookies(response, user):
         **common,
     )
     return response
+
+
+def clear_auth_cookies(response):
+    """Expire both auth cookies. Path and SameSite must match how they were set."""
+    response.delete_cookie(
+        settings.AUTH_COOKIE_ACCESS, path="/", samesite=settings.AUTH_COOKIE_SAMESITE
+    )
+    response.delete_cookie(
+        settings.AUTH_COOKIE_REFRESH, path="/api/auth/", samesite=settings.AUTH_COOKIE_SAMESITE
+    )
+    return response

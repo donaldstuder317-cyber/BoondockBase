@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from rest_framework.test import APITestCase
 
 User = get_user_model()
@@ -10,6 +11,9 @@ PROFILE_URL = "/api/auth/profile/"
 
 
 class RegisterTests(APITestCase):
+    def setUp(self):
+        cache.clear()  # throttle counters live in Redis and must not leak between tests
+
     def payload(self, **overrides):
         data = {
             "username": "trailblazer",

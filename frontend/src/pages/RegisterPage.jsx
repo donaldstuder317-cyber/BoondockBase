@@ -5,6 +5,7 @@ import Button from '../components/ui/Button'
 import TextField from '../components/ui/TextField'
 import VehicleClearancePills from '../components/ui/VehicleClearancePills'
 import { useAuth } from '../context/authContext'
+import flattenErrors from '../utils/flattenErrors'
 
 const INITIAL_FORM = {
   username: '',
@@ -12,14 +13,6 @@ const INITIAL_FORM = {
   password: '',
   password_confirm: '',
   default_vehicle_clearance: 'tent',
-}
-
-function flattenErrors(data) {
-  const out = {}
-  Object.entries(data ?? {}).forEach(([key, value]) => {
-    out[key] = Array.isArray(value) ? value.join(' ') : String(value)
-  })
-  return out
 }
 
 export default function RegisterPage() {

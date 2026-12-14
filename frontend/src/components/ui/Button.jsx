@@ -1,7 +1,12 @@
-export default function Button({ children, className = '', ...props }) {
+const VARIANTS = {
+  primary: 'bg-olive text-cream hover:bg-olive-dark',
+  danger: 'border border-field-line bg-transparent text-danger hover:bg-field',
+}
+
+export default function Button({ variant = 'primary', className = '', children, ...props }) {
   return (
     <button
-      className={`w-full cursor-pointer rounded-full bg-olive py-4 font-display text-2xl font-bold uppercase tracking-wide text-cream transition hover:bg-olive-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream disabled:cursor-not-allowed disabled:opacity-60 ${className}`}
+      className={`w-full cursor-pointer rounded-full py-4 font-display text-2xl font-bold uppercase tracking-wide transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream disabled:cursor-not-allowed disabled:opacity-60 ${VARIANTS[variant]} ${className}`}
       {...props}
     >
       {children}

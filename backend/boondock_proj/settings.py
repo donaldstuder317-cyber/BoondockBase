@@ -104,6 +104,15 @@ AUTH_PASSWORD_VALIDATORS = [
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["users.authentication.CookieJWTAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_THROTTLE_RATES": {
+        "login": "5/min",  # per client IP
+        "login_identifier": "10/hour",  # per email/username being guessed, from any IP
+        "register": "10/hour",
+        "refresh": "30/min",
+        "profile": "30/min",
+    },
+    # Nginx is the single trusted proxy; use the client IP it appends to X-Forwarded-For.
+    "NUM_PROXIES": 1,
 }
 
 SIMPLE_JWT = {

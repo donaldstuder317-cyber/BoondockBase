@@ -33,3 +33,14 @@ description: Conventions for building BoondockBase Django REST Framework models,
 - `DEFAULT_PERMISSION_CLASSES` is `IsAuthenticated`; public endpoints must opt out explicitly with `permission_classes = [AllowAny]` (and `authentication_classes = []` when they take no cookie).
 - `AUTH_COOKIE_SECURE` follows `not DEBUG`. `localStorage` is allowed only for non-sensitive public API caches and UI preferences.
 
+
+
+## Sessions: Login, Refresh, Logout
+- `POST /api/auth/login/` takes `{identifier, password}` (email OR username, case-insensitive). Failure is always `401 {"detail": "Invalid email or password"}`, never revealing which part was wrong. Return the 401 `Response` directly; raising `AuthenticationFailed` in a view with `authentication_classes = []` becomes a 403.
+- `POST /api/auth/refresh/` rotates: blacklist the old refresh token, issue a new pair via `set_auth_cookies()`. On any token failure, clear cookies and return 401.
+- `POST /api/auth/logout/` is `AllowAny` (must work with an expired access token), calls `enforce_csrf(request)`, blacklists the refresh cookie if valid, clears cookies via `clear_auth_cookies()`, and returns 204.
+- Any view that authenticates by cookie but uses `authentication_classes = []` MUST call `users.authentication.enforce_csrf(request)` itself.
+- `/api/auth/profile/` supports GET and PATCH only, always operating on `request.user` (no id in the URL). Writable fields are whitelisted in `ProfileUpdateSerializer`.
+- Frontend: all calls go through `src/api/client.js`, whose interceptor refreshes once on 401 (single in-flight promise) and replays the request. Never hand-roll token handling in components.
+
+
