@@ -1,7 +1,10 @@
 const VARIANTS = {
   primary: 'bg-olive text-cream hover:bg-olive-dark',
   danger: 'border border-field-line bg-transparent text-danger hover:bg-field',
+  secondary: 'border border-field-line bg-transparent text-cream hover:bg-ink',
+  destructive: 'bg-danger text-ink hover:opacity-90',
 }
+
 
 export default function Button({ variant = 'primary', className = '', children, ...props }) {
   return (
