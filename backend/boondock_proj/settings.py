@@ -1,6 +1,7 @@
 """Django settings for boondock_proj. All secrets and environment-specific values come from env vars."""
 
 import os
+import warnings
 from datetime import timedelta
 from pathlib import Path
 
@@ -20,6 +21,11 @@ SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]  # fail fast if missing
 DEBUG = env_bool("DEBUG", False)  # safe default for production
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS")
 FRONTEND_ORIGINS = env_list("FRONTEND_ORIGINS", "http://localhost,http://localhost:5173")
+APP_USER_AGENT = os.environ.get("APP_USER_AGENT", "BoondockBase/1.0")
+if not DEBUG and "APP_USER_AGENT" not in os.environ:
+    # Nominatim's usage policy wants an identifying User-Agent with contact info. Set it via env.
+    warnings.warn("APP_USER_AGENT is not set; set it to 'AppName/1.0 (contact)' in production")
+
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -88,7 +94,11 @@ CACHES = {
     "default": {
         "BACKEND": "django_redis.cache.RedisCache",
         "LOCATION": os.environ["REDIS_URL"],
-        "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient"},
+        "OPTIONS": {
+            "CLIENT_CLASS": "django_redis.client.DefaultClient",
+            # JSON, not the default pickle: a poisoned cache entry can't become code execution.
+            "SERIALIZER": "django_redis.serializers.json.JSONSerializer",
+        },
     }
 }
 
@@ -110,6 +120,9 @@ REST_FRAMEWORK = {
         "register": "10/hour",
         "refresh": "30/min",
         "profile": "30/min",
+        "scout": "30/min",  # land-check, per user; protects the free third-party APIs we proxy
+        "scout_locate": "10/min",  # locate fans out to up to 3 upstream calls
+        "basecamp_write": "20/min",  # create/update can trigger the same upstream lookups
     },
     # Nginx is the single trusted proxy; use the client IP it appends to X-Forwarded-For.
     "NUM_PROXIES": 1,

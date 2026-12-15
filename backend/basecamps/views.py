@@ -1,3 +1,34 @@
-from django.shortcuts import render
+from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
-# Create your views here.
+from .models import Basecamp
+from .permissions import IsOwner
+from .serializers import BasecampSerializer
+
+
+class BasecampViewSet(viewsets.ModelViewSet):
+    """Full CRUD on the logged-in user's own basecamps. Other users' rows simply don't exist (404)."""
+
+    serializer_class = BasecampSerializer
+    permission_classes = [IsAuthenticated, IsOwner]
+    throttle_scope = "basecamp_write"
+
+    def get_throttles(self):
+        # Writes (and re-verify) can call Nominatim, Open-Meteo and PAD-US, so they are rate limited.
+        if self.request.method in SAFE_METHODS:
+            return []
+        return [ScopedRateThrottle()]
+
+    def get_queryset(self):
+        return Basecamp.objects.filter(user=self.request.user)
+
+    @action(detail=True, methods=["post"])
+    def reverify(self, request, pk=None):
+        """Re-run the elevation and land-status lookups, e.g. after a stored "unavailable"."""
+        basecamp = self.get_object()
+        serializer = self.get_serializer(basecamp)
+        serializer.reverify(basecamp)
+        return Response(self.get_serializer(basecamp).data)

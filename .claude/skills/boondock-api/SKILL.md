@@ -44,3 +44,13 @@ description: Conventions for building BoondockBase Django REST Framework models,
 - Frontend: all calls go through `src/api/client.js`, whose interceptor refreshes once on 401 (single in-flight promise) and replays the request. Never hand-roll token handling in components.
 
 
+## Basecamps & Location Services
+- `scout/services.py` is the ONLY place that calls Nominatim, Open-Meteo and USGS PAD-US. Every call uses `requests` with `TIMEOUT`, the `APP_USER_AGENT` header for OSM, and the Redis cache. Add new outside calls there, never in views or serializers.
+- Cache keys round coordinates to 4 decimals: `geocode:<normalized query>` (24h), `land:<lat>:<lon>` (24h), `elevation:<lat>:<lon>` (30 days). A failed lookup is NEVER cached.
+- Failures degrade, they don't crash: elevation returns `None`, land status returns `"unavailable"`; neither blocks saving a basecamp. Geocoding failures raise `ExternalServiceError` (503) or `LocationNotFound` (400 on the field / 404 on `locate`).
+- Land status values: `public_blm`, `public_usfs`, `restricted`, `unverified`, `unavailable`. PAD-US knows only protected public land, so `unverified` means "not found on public land", never "confirmed private".
+- The SERVER decides `elevation_ft`, `land_status` and `user` on a Basecamp: they are read-only/absent in `BasecampSerializer`. Never trust client-sent values for them.
+- `BasecampViewSet` filters by `request.user`; other users' rows return 404. Every scout endpoint uses `ScopedRateThrottle` with scope `scout`.
+- Tests mock `scout.services.requests.get` (or the names imported into `scout.views` / `basecamps.serializers`); tests must never call the real APIs. Call `cache.clear()` in `setUp`.
+- Frontend: look up locations on blur/Enter, never per keystroke (Nominatim policy).
+
