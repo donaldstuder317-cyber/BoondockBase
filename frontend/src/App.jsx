@@ -2,6 +2,8 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import GuestRoute from './components/GuestRoute'
 import ProtectedRoute from './components/ProtectedRoute'
 import AuthProvider from './context/AuthProvider'
+import BasecampDetailPage from './pages/BasecampDetailPage'
+import BasecampFormPage from './pages/BasecampFormPage'
 import BasecampsPage from './pages/BasecampsPage'
 import LoginPage from './pages/LoginPage'
 import MapTestPage from './pages/MapTestPage'
@@ -20,6 +22,8 @@ export default function App() {
           </Route>
           <Route element={<ProtectedRoute />}>
             <Route path="/basecamps" element={<BasecampsPage />} />
+            <Route path="/basecamps/new" element={<BasecampFormPage />} />
+            <Route path="/basecamps/:id" element={<BasecampDetailPage />} />
             <Route path="/profile" element={<ProfilePage />} />
           </Route>
           <Route path="/map-test" element={<MapTestPage />} />

@@ -61,10 +61,20 @@ export default function AuthProvider({ children }) {
     return data
   }, [])
 
-  const value = useMemo(
-    () => ({ user, loading, register, login, logout, updateProfile }),
-    [user, loading, register, login, logout, updateProfile],
+   const refreshUser = useCallback(async () => {
+    try {
+      const { data } = await api.get('/auth/profile/')
+      setUser(data)
+    } catch {
+      // Keep the existing user; a failed refresh shouldn't log anyone out.
+    }
+  }, [])
+
+    const value = useMemo(
+    () => ({ user, loading, register, login, logout, updateProfile, refreshUser }),
+    [user, loading, register, login, logout, updateProfile, refreshUser],
   )
+
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
