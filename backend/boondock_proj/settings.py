@@ -122,6 +122,7 @@ REST_FRAMEWORK = {
         "profile": "30/min",
         "scout": "30/min",  # land-check, per user; protects the free third-party APIs we proxy
         "scout_locate": "10/min",  # locate fans out to up to 3 upstream calls
+        "scout_conditions": "60/min",  # a cache miss is a live Open-Meteo call; the client caches per location
         "basecamp_write": "20/min",  # create/update can trigger the same upstream lookups
     },
     # Nginx is the single trusted proxy; use the client IP it appends to X-Forwarded-For.

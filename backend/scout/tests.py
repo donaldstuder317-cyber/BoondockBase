@@ -1,3 +1,4 @@
+from datetime import date
 from unittest import mock
 
 import requests
@@ -309,3 +310,180 @@ class HardeningTests(SimpleTestCase):
         with mock.patch("scout.services.requests.get", return_value=padus()) as get:
             services.check_land_status(35.0, -111.55)
         self.assertIs(get.call_args.kwargs["allow_redirects"], False)
+
+def day(gust=10, low=40, date="2026-12-15"):
+        return {"date": date, "gust_mph": gust, "low_f": low}
+
+
+def forecast_payload(gusts=None, lows=None):
+        gusts = gusts or [10, 12, 14, 9, 8, 11, 13]
+        lows = lows or [40, 41, 42, 43, 44, 45, 46]
+        return {
+        "current": {"temperature_2m": 52.4, "wind_speed_10m": 7.6, "wind_gusts_10m": 11.2},
+        "daily": {
+            "time": [f"2026-12-{15 + i}" for i in range(7)],
+            "weather_code": [0, 3, 61, 71, 95, 2, 45],
+            "temperature_2m_max": [60.4, 61, 62, 63, 64, 65, 66],
+            "temperature_2m_min": lows,
+            "wind_gusts_10m_max": gusts,
+            "wind_speed_10m_max": [g * 0.6 for g in gusts],
+            "precipitation_sum": [0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+        },
+    }
+
+
+class ConditionsServiceTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_current_and_daily_values_are_parsed_and_rounded(self):
+        with mock.patch("scout.services.requests.get", return_value=fake_response(forecast_payload())):
+            result = services.get_conditions(35.1983, -111.6513)
+        self.assertEqual(result["current"], {"temp_f": 52, "wind_mph": 8, "gust_mph": 11})
+        self.assertEqual(len(result["daily"]), 7)
+        self.assertEqual(
+            result["daily"][0],
+            {
+                "date": "2026-12-15", "weather_code": 0, "high_f": 60, "low_f": 40,
+                "wind_mph": 6, "gust_mph": 10, "precip_in": 0.0,
+                "high_wind": False, "freezing": False,
+            },
+        )
+
+    @mock.patch("scout.services.requests.get")
+    def test_request_uses_us_units_and_the_rounded_point(self, get):
+        get.return_value = fake_response(forecast_payload())
+        services.get_conditions(35.1983, -111.6513)
+        params = get.call_args.kwargs["params"]
+        self.assertEqual((params["latitude"], params["longitude"]), ("35.20", "-111.65"))
+        self.assertEqual(params["temperature_unit"], "fahrenheit")
+        self.assertEqual(params["wind_speed_unit"], "mph")
+        self.assertEqual(params["precipitation_unit"], "inch")
+        self.assertEqual(params["forecast_days"], 7)
+        self.assertIn("timeout", get.call_args.kwargs)
+
+    @mock.patch("scout.services.requests.get")
+    def test_points_either_side_of_zero_share_one_cache_entry(self, get):
+        get.return_value = fake_response(forecast_payload())
+        services.get_conditions(-0.004, -0.004)
+        services.get_conditions(0.004, 0.004)
+        self.assertEqual(get.call_count, 1)
+
+    @mock.patch("scout.services.requests.get")
+    def test_nearby_points_share_one_cache_entry(self, get):
+        get.return_value = fake_response(forecast_payload())
+        services.get_conditions(35.001, -111.001)
+        services.get_conditions(35.004, -111.004)
+        self.assertEqual(get.call_count, 1)
+
+    def test_failures_raise_and_are_never_cached(self):
+        bad_json = fake_response({})
+        bad_json.json.side_effect = ValueError("not json")
+        null_low = forecast_payload()
+        null_low["daily"]["temperature_2m_min"][2] = None
+        no_days = forecast_payload()
+        no_days["daily"]["time"] = []
+        scenarios = {
+            "timeout": {"side_effect": requests.Timeout()},
+            "http 500": {"return_value": fake_response({}, status=500)},
+            "invalid json": {"return_value": bad_json},
+            "missing daily block": {"return_value": fake_response({"current": {}})},
+            "null temperature": {"return_value": fake_response(null_low)},
+            "no forecast days": {"return_value": fake_response(no_days)},
+        }
+        for name, config in scenarios.items():
+            with self.subTest(name), mock.patch("scout.services.requests.get", **config) as get:
+                cache.clear()
+                for _ in range(2):
+                    with self.assertRaises(services.ExternalServiceError):
+                        services.get_conditions(35.0, -111.55)
+                self.assertEqual(get.call_count, 2)  # never cached, so it tried again
+
+
+class AdvisoryTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_thresholds_are_inclusive_at_exactly_30_mph_and_32_degrees(self):
+        cases = [
+            ([day(gust=29, low=33)], False, []),
+            ([day(gust=30, low=33)], True, ["high_wind"]),
+            ([day(gust=29, low=32)], True, ["freezing"]),
+            ([day(gust=45, low=20)], True, ["high_wind", "freezing"]),
+        ]
+        for days, active, reasons in cases:
+            with self.subTest(days=days):
+                advisory = services.compute_advisory(days)
+                self.assertEqual(advisory["active"], active)
+                self.assertEqual(advisory["reasons"], reasons)
+
+    def test_the_worst_day_is_reported_for_each_hazard(self):
+        advisory = services.compute_advisory(
+            [
+                day(gust=31, low=40, date="2026-12-15"),
+                day(gust=38, low=30, date="2026-12-16"),
+                day(gust=32, low=25, date="2026-12-17"),
+            ]
+        )
+        self.assertEqual((advisory["peak_gust_mph"], advisory["peak_gust_date"]), (38, "2026-12-16"))
+        self.assertEqual((advisory["lowest_low_f"], advisory["lowest_low_date"]), (25, "2026-12-17"))
+
+    def test_a_mild_week_reports_no_advisory_details(self):
+        advisory = services.compute_advisory([day(), day()])
+        self.assertEqual(
+            advisory,
+            {"active": False, "reasons": [], "peak_gust_mph": None, "peak_gust_date": None,
+             "lowest_low_f": None, "lowest_low_date": None},
+        )
+
+    def test_parsed_days_are_flagged_with_the_same_thresholds(self):
+        payload = forecast_payload(gusts=[10, 30, 29, 10, 10, 10, 10], lows=[32, 33, 40, 40, 40, 40, 40])
+        with mock.patch("scout.services.requests.get", return_value=fake_response(payload)):
+            result = services.get_conditions(35.0, -111.55)
+        daily = result["daily"]
+        self.assertTrue(daily[1]["high_wind"])
+        self.assertFalse(daily[2]["high_wind"])
+        self.assertTrue(daily[0]["freezing"])
+        self.assertFalse(daily[1]["freezing"])
+        self.assertTrue(result["advisory"]["active"])
+
+
+class ConditionsEndpointTests(APITestCase):
+    URL = "/api/scout/conditions/"
+    CONDITIONS = {"current": {"temp_f": 50, "wind_mph": 5, "gust_mph": 9}, "daily": [],
+                  "advisory": {"active": False, "reasons": []}}
+
+    def setUp(self):
+        cache.clear()  # throttle counters live in Redis and must not leak between tests
+        self.user = User.objects.create_user(
+            username="weather", email="weather@example.com", password="Sup3r-Secret-Pass!"
+        )
+        self.client.force_authenticate(self.user)
+
+    def test_requires_login(self):
+        self.assertEqual(APIClient().get(self.URL, {"lat": 35, "lon": -111}).status_code, 401)
+
+    @mock.patch("scout.views.get_conditions", return_value=CONDITIONS)
+    def test_returns_conditions(self, get):
+        res = self.client.get(self.URL, {"lat": "35.2", "lon": "-111.65"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["current"]["temp_f"], 50)
+        get.assert_called_once_with(35.2, -111.65)
+
+    def test_validates_coordinates(self):
+        for params in [{}, {"lat": "35"}, {"lat": "999", "lon": "0"}, {"lat": "nan", "lon": "0"}]:
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(self.URL, params).status_code, 400)
+
+    @mock.patch("scout.views.get_conditions", side_effect=services.ExternalServiceError("down"))
+    def test_weather_outage_is_a_503_with_the_specified_message(self, _get):
+        res = self.client.get(self.URL, {"lat": "35", "lon": "-111"})
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.data["detail"], "Weather temporarily unavailable — refresh to retry")
+
+    @mock.patch("scout.views.get_conditions", return_value=CONDITIONS)
+    def test_conditions_are_rate_limited(self, _get):
+        for _ in range(60):
+            self.assertEqual(self.client.get(self.URL, {"lat": "35", "lon": "-111"}).status_code, 200)
+        self.assertEqual(self.client.get(self.URL, {"lat": "35", "lon": "-111"}).status_code, 429)
+

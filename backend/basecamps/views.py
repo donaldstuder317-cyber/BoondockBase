@@ -7,6 +7,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from .models import Basecamp
 from .permissions import IsOwner
 from .serializers import BasecampSerializer
+from .filters import filter_basecamps
 
 
 class BasecampViewSet(viewsets.ModelViewSet):
@@ -23,7 +24,12 @@ class BasecampViewSet(viewsets.ModelViewSet):
         return [ScopedRateThrottle()]
 
     def get_queryset(self):
-        return Basecamp.objects.filter(user=self.request.user)
+        queryset = Basecamp.objects.filter(user=self.request.user)
+        if self.action == "list":  # filters apply to the list only, never to one basecamp's detail
+            queryset = filter_basecamps(queryset, self.request.query_params)
+        return queryset
+
+
 
     @action(detail=True, methods=["post"])
     def reverify(self, request, pk=None):

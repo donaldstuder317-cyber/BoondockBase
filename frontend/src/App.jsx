@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import AppShell from './components/AppShell'
 import GuestRoute from './components/GuestRoute'
 import ProtectedRoute from './components/ProtectedRoute'
 import AuthProvider from './context/AuthProvider'
@@ -21,10 +22,15 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
           </Route>
           <Route element={<ProtectedRoute />}>
-            <Route path="/basecamps" element={<BasecampsPage />} />
+            {/* Pages with the bottom navigation bar */}
+            <Route element={<AppShell />}>
+              <Route path="/basecamps" element={<BasecampsPage />} />
+              <Route path="/basecamps/:id" element={<BasecampDetailPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
+            </Route>
+            {/* Form pages: full screen with a back arrow, no bottom bar (as in the mockup) */}
             <Route path="/basecamps/new" element={<BasecampFormPage />} />
-            <Route path="/basecamps/:id" element={<BasecampDetailPage />} />
-            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/basecamps/:id/edit" element={<BasecampFormPage />} />
           </Route>
           <Route path="/map-test" element={<MapTestPage />} />
         </Routes>

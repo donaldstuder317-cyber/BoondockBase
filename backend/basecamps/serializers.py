@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+from django.db import transaction
+
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
@@ -38,7 +40,11 @@ class BasecampSerializer(serializers.ModelSerializer):
     longitude = serializers.DecimalField(
         max_digits=9, decimal_places=6, min_value=-180, max_value=180,
         coerce_to_string=False, required=False,
+    
     )
+    # Placeholders until the LoadoutItem model exists (Phase 5).
+    gear_packed_count = serializers.SerializerMethodField()
+    gear_total_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Basecamp
@@ -53,6 +59,8 @@ class BasecampSerializer(serializers.ModelSerializer):
             "vehicle_clearance",
             "cell_signal",
             "notes",
+            "gear_packed_count",
+            "gear_total_count",
             "created_at",
             "updated_at",
         )
@@ -64,6 +72,12 @@ class BasecampSerializer(serializers.ModelSerializer):
             "vehicle_clearance": {"required": False},  # defaults to the user's profile value
             "notes": {"max_length": NOTES_MAX_LENGTH},
         }
+
+    def get_gear_packed_count(self, obj):
+        return 0  # Phase 5: obj.items.filter(is_packed=True).count()
+
+    def get_gear_total_count(self, obj):
+        return 0  # Phase 5: obj.items.count()
 
     def validate(self, attrs):
         both_or_neither = (attrs.get("latitude") is None) == (attrs.get("longitude") is None)
@@ -101,7 +115,15 @@ class BasecampSerializer(serializers.ModelSerializer):
         validated_data.update(
             self._verified_fields(validated_data["location_query"], latitude, longitude)
         )
-        return Basecamp.objects.create(user=user, **validated_data)
+        # The slow lookups above widen the window for a race, so re-check the cap under a row lock
+        # on the user: parallel creates for one user take turns and cannot all pass the count.
+        with transaction.atomic():
+            type(user).objects.select_for_update().get(pk=user.pk)
+            if Basecamp.objects.filter(user=user).count() >= MAX_BASECAMPS_PER_USER:
+                raise serializers.ValidationError(
+                    f"You can save up to {MAX_BASECAMPS_PER_USER} basecamps"
+                )
+            return Basecamp.objects.create(user=user, **validated_data)
 
     def reverify(self, instance):
         verified = describe_point(float(instance.latitude), float(instance.longitude))

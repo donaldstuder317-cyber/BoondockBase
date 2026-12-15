@@ -39,7 +39,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: gunicorn boondock_proj.wsgi:application --bind 0.0.0.0:8000 --reload
+    command: gunicorn boondock_proj.wsgi:application --bind 0.0.0.0:8000 --workers 3 --threads 4 --reload
+
 
   frontend:
     build: ./frontend
