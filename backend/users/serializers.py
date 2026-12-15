@@ -38,7 +38,7 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_basecamp_count(self, obj):
-        return 0  # Phase 3: obj.basecamps.count()
+        return obj.basecamps.count()
 
     def get_gear_item_count(self, obj):
         return 0  # Phase 5: LoadoutItem.objects.filter(basecamp__user=obj).count()

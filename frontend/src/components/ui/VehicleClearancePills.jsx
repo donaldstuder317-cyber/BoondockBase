@@ -6,11 +6,11 @@ const OPTIONS = [
 ]
 
 // Real radio inputs give us arrow-key navigation and screen-reader support for free.
-export default function VehicleClearancePills({ value, onChange }) {
+export default function VehicleClearancePills({ value, onChange, legend = 'Default Vehicle Clearance' }) {
   return (
     <fieldset>
       <legend className="mb-2 pl-1 font-display text-lg uppercase tracking-widest text-khaki">
-        Default Vehicle Clearance
+        {legend}
       </legend>
       <div className="flex flex-wrap gap-2">
         {OPTIONS.map((option) => (
