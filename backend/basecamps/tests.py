@@ -252,6 +252,22 @@ class BasecampHardeningTests(APITestCase):
         res = self.client.post("/api/basecamps/", self.payload(), format="json")
         self.assertEqual(res.status_code, 400)
 
+    def test_cap_is_rechecked_at_insert_time(self):
+        """A parallel request can pass validate() before the others insert; create() must still stop it."""
+        from unittest import mock
+
+        from basecamps.serializers import MAX_BASECAMPS_PER_USER, BasecampSerializer
+
+        for i in range(MAX_BASECAMPS_PER_USER):
+            Basecamp.objects.create(
+                user=self.user, name=f"c{i}", location_query="q", latitude=35, longitude=-111,
+                vehicle_clearance="awd",
+            )
+        with mock.patch.object(BasecampSerializer, "validate", lambda self, attrs: attrs):
+            res = self.client.post("/api/basecamps/", self.payload(), format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(Basecamp.objects.filter(user=self.user).count(), MAX_BASECAMPS_PER_USER)
+
     def test_writes_are_rate_limited_but_reads_are_not(self):
         from django.core.cache import cache
 
@@ -279,3 +295,74 @@ class BasecampHardeningTests(APITestCase):
         )
         self.client.force_authenticate(other)
         self.assertEqual(self.client.post(f"/api/basecamps/{camp.id}/reverify/").status_code, 404)
+
+class BasecampFilterTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username="filterer", email="f@example.com", password=PASSWORD)
+        self.other = User.objects.create_user(username="someoneelse", email="s@example.com", password=PASSWORD)
+        self.client.force_authenticate(self.user)
+        self.a = self.make("A", "4x4", "public_usfs", 0)
+        self.b = self.make("B", "awd", "public_blm", 2)
+        self.c = self.make("C", "tent", "restricted", 4)
+        self.d = self.make("D", "4x4", "unverified", 1)
+        self.make("Not mine", "4x4", "public_usfs", 4, user=self.other)
+
+    def make(self, name, clearance, land, signal, user=None):
+        return Basecamp.objects.create(
+            user=user or self.user, name=name, location_query="q", latitude=35, longitude=-111,
+            vehicle_clearance=clearance, land_status=land, cell_signal=signal,
+        )
+
+    def names(self, **params):
+        res = self.client.get(LIST_URL, params)
+        self.assertEqual(res.status_code, 200)
+        return {item["name"] for item in res.data}
+
+    def test_filter_by_vehicle_clearance(self):
+        self.assertEqual(self.names(vehicle_clearance="4x4"), {"A", "D"})
+
+    def test_public_is_shorthand_for_blm_or_usfs(self):
+        self.assertEqual(self.names(land_status="public"), {"A", "B"})
+
+    def test_an_exact_land_status_can_be_requested(self):
+        self.assertEqual(self.names(land_status="restricted"), {"C"})
+        self.assertEqual(self.names(land_status="unverified"), {"D"})
+
+    def test_min_signal_is_inclusive(self):
+        self.assertEqual(self.names(min_signal=1), {"B", "C", "D"})
+        self.assertEqual(self.names(min_signal=4), {"C"})
+        self.assertEqual(self.names(min_signal=0), {"A", "B", "C", "D"})
+
+    def test_filters_combine(self):
+        self.assertEqual(self.names(vehicle_clearance="4x4", min_signal=1), {"D"})
+
+    def test_invalid_filter_values_are_rejected_not_ignored(self):
+        bad = [{"vehicle_clearance": "bicycle"}, {"land_status": "swamp"},
+               {"min_signal": "9"}, {"min_signal": "abc"}]
+        for params in bad:
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(LIST_URL, params).status_code, 400)
+
+    def test_unknown_parameters_are_ignored(self):
+        self.assertEqual(self.names(color="red"), {"A", "B", "C", "D"})
+
+    def test_filters_never_reveal_other_users_basecamps(self):
+        self.assertNotIn("Not mine", self.names())
+        self.assertNotIn("Not mine", self.names(vehicle_clearance="4x4", min_signal=4))
+
+    def test_filters_do_not_apply_to_the_detail_view(self):
+        res = self.client.get(detail_url(self.b.pk), {"vehicle_clearance": "4x4"})  # B is an AWD camp
+        self.assertEqual(res.status_code, 200)
+
+    def test_gear_count_placeholders_are_present(self):
+        res = self.client.get(LIST_URL)
+        self.assertEqual(res.data[0]["gear_packed_count"], 0)
+        self.assertEqual(res.data[0]["gear_total_count"], 0)
+
+    def test_clearing_the_name_on_edit_is_rejected(self):
+        res = self.client.patch(detail_url(self.a.pk), {"name": "   "}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(str(res.data["name"][0]), "Required field")
+        self.a.refresh_from_db()
+        self.assertEqual(self.a.name, "A")

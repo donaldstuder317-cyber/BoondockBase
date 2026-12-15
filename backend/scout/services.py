@@ -245,3 +245,106 @@ def resolve_location(query):
         "land_status": land["status"],
         "land_unit_name": land["unit_name"],
     }
+
+# ---------------------------------------------------------------------------------------------
+# Weather: current conditions + 7-day forecast (Open-Meteo, free, no key)
+# ---------------------------------------------------------------------------------------------
+OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+CONDITIONS_TTL = 60 * 60  # forecasts change slowly: 1 hour
+CONDITIONS_PLACES = 2  # ~1 km: weather models are coarser than that, so nearby camps share an entry
+GUST_ADVISORY_MPH = 30
+FREEZE_ADVISORY_F = 32
+
+
+def compute_advisory(days):
+    """Decide the amber banner. Uses the same rounded numbers the user sees, so the page can never
+    show "30 mph" with no warning, or a warning for a number below the threshold."""
+    windy = [d for d in days if d["gust_mph"] >= GUST_ADVISORY_MPH]
+    freezing = [d for d in days if d["low_f"] <= FREEZE_ADVISORY_F]
+    worst_wind = max(windy, key=lambda d: d["gust_mph"], default=None)
+    coldest = min(freezing, key=lambda d: d["low_f"], default=None)
+
+    reasons = []
+    if worst_wind:
+        reasons.append("high_wind")
+    if coldest:
+        reasons.append("freezing")
+    return {
+        "active": bool(reasons),
+        "reasons": reasons,
+        "peak_gust_mph": worst_wind["gust_mph"] if worst_wind else None,
+        "peak_gust_date": worst_wind["date"] if worst_wind else None,
+        "lowest_low_f": coldest["low_f"] if coldest else None,
+        "lowest_low_date": coldest["date"] if coldest else None,
+    }
+
+
+def _parse_conditions(payload):
+    current = payload["current"]
+    daily = payload["daily"]
+    days = []
+    for i, date in enumerate(daily["time"]):
+        low = round(daily["temperature_2m_min"][i])
+        gust = round(daily["wind_gusts_10m_max"][i])
+        days.append(
+            {
+                "date": str(date),
+                "weather_code": int(daily["weather_code"][i]),
+                "high_f": round(daily["temperature_2m_max"][i]),
+                "low_f": low,
+                "wind_mph": round(daily["wind_speed_10m_max"][i]),
+                "gust_mph": gust,
+                "precip_in": round(float(daily["precipitation_sum"][i]), 2),
+                "high_wind": gust >= GUST_ADVISORY_MPH,
+                "freezing": low <= FREEZE_ADVISORY_F,
+            }
+        )
+    if not days:
+        raise ValueError("no forecast days")
+    return {
+        "current": {
+            "temp_f": round(current["temperature_2m"]),
+            "wind_mph": round(current["wind_speed_10m"]),
+            "gust_mph": round(current["wind_gusts_10m"]),
+        },
+        "daily": days,
+        "advisory": compute_advisory(days),
+    }
+
+
+def get_conditions(lat, lon):
+    """Current conditions + 7-day forecast in °F / mph / inches. Raises ExternalServiceError if the
+    weather service fails, and never caches a failure."""
+    # Round once and use the rounded point for BOTH the cache key and the upstream query.
+    # "+ 0.0" turns -0.0 into 0.0 so a point just below zero shares the cell with one just above.
+    lat, lon = round(lat, CONDITIONS_PLACES) + 0.0, round(lon, CONDITIONS_PLACES) + 0.0
+    key = _key("conditions", lat, lon, CONDITIONS_PLACES)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+
+    params = {
+        "latitude": f"{lat:.{CONDITIONS_PLACES}f}",
+        "longitude": f"{lon:.{CONDITIONS_PLACES}f}",
+        "current": "temperature_2m,wind_speed_10m,wind_gusts_10m",
+        "daily": (
+            "weather_code,temperature_2m_max,temperature_2m_min,"
+            "wind_speed_10m_max,wind_gusts_10m_max,precipitation_sum"
+        ),
+        "temperature_unit": "fahrenheit",
+        "wind_speed_unit": "mph",
+        "precipitation_unit": "inch",
+        "timezone": "auto",  # dates are the camp's local calendar days
+        "forecast_days": 7,
+    }
+    try:
+        result = _parse_conditions(_get_json(OPEN_METEO_FORECAST_URL, params))
+    except (
+        requests.RequestException, ValueError, KeyError, IndexError, TypeError, OverflowError,
+    ) as exc:
+        logger.warning("Open-Meteo forecast failed (%s)", type(exc).__name__)
+        raise ExternalServiceError("weather unavailable") from exc
+
+    cache.set(key, result, CONDITIONS_TTL)
+    return result
+

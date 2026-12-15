@@ -8,8 +8,10 @@ from .services import (
     ExternalServiceError,
     LocationNotFound,
     check_land_status,
+    get_conditions,
     resolve_location,
 )
+
 
 
 class LandCheckView(APIView):
@@ -41,4 +43,21 @@ class LocateView(APIView):
         except ExternalServiceError:
             return Response(
                 {"detail": "Location lookup is unavailable right now — try again"}, status=503
+            )
+
+class ConditionsView(APIView):
+    """GET /api/scout/conditions/?lat=&lon=  ->  current conditions, 7-day forecast, advisory."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "scout_conditions"
+
+    def get(self, request):
+        serializer = CoordinateSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        lat, lon = serializer.validated_data["lat"], serializer.validated_data["lon"]
+        try:
+            return Response(get_conditions(lat, lon))
+        except ExternalServiceError:
+            return Response(
+                {"detail": "Weather temporarily unavailable — refresh to retry"}, status=503
             )

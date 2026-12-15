@@ -54,3 +54,14 @@ description: Conventions for building BoondockBase Django REST Framework models,
 - Tests mock `scout.services.requests.get` (or the names imported into `scout.views` / `basecamps.serializers`); tests must never call the real APIs. Call `cache.clear()` in `setUp`.
 - Frontend: look up locations on blur/Enter, never per keystroke (Nominatim policy).
 
+
+## Weather, Filters & Basecamp Screens
+- Weather comes ONLY from `scout/services.get_conditions()` (Open-Meteo, °F / mph / inches, `timezone=auto`), cached as `conditions:<lat>:<lon>` with 2 decimals for 1 hour, and exposed at `GET /api/scout/conditions/` (throttle scope `scout_conditions`). Failures raise `ExternalServiceError` (503 "Weather temporarily unavailable — refresh to retry") and are never cached.
+- The advisory is computed on the SERVER by `compute_advisory()` from the ROUNDED values shown to the user: gust_mph >= 30 or low_f <= 32 (inclusive). The frontend only words it. Never re-implement the thresholds in React.
+- Forecast dates are plain `YYYY-MM-DD` strings in the camp's own time zone; format them with `utils/dates.weekday()` (noon trick), never `new Date("YYYY-MM-DD")`.
+- `GET /api/basecamps/` filters are validated by `BasecampFilterSerializer`: `vehicle_clearance`, `land_status` (`public` = BLM or USFS, or an exact status), `min_signal` 0-4. Invalid values are a 400. Filters run AFTER the `user=request.user` filter, apply only to `list`, and unknown params are ignored.
+- `gear_packed_count` / `gear_total_count` are placeholders returning 0 until Phase 5.
+- Frontend patterns: data hooks derive "loading" by comparing a stored result key with the current request key (no synchronous `setState` in effects) and abort stale requests; one-time toasts travel through router state via `useRouterToast`; pages with the bottom nav live under the `AppShell` layout route, form pages do not; destructive actions use `ConfirmDeleteModal` (native `<dialog>`, Cancel focused first).
+- Edit mode sends only the fields that changed (PATCH); the server re-geocodes only when `location_query` or the coordinates change. A 404 or 403 on a basecamp page redirects to `/basecamps` with a "Basecamp not found" toast.
+
+
