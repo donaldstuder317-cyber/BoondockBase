@@ -65,3 +65,15 @@ description: Conventions for building BoondockBase Django REST Framework models,
 - Edit mode sends only the fields that changed (PATCH); the server re-geocodes only when `location_query` or the coordinates change. A 404 or 403 on a basecamp page redirects to `/basecamps` with a "Basecamp not found" toast.
 
 
+## Gear Loadouts
+- `LoadoutItem` belongs to a `Basecamp` (`related_name="items"`, `on_delete=CASCADE`). Fields: `item_name` (<= 100), `quantity` (1-99, also a DB check constraint), `category` (`water_food`, `power`, `recovery`, `shelter`), `is_packed`. Ordered by creation.
+- Endpoints: `GET/POST /api/basecamps/<id>/items/` and `GET/PUT/PATCH/DELETE /api/items/<id>/`. The basecamp comes from the URL (looked up THROUGH `request.user`, so another user's id is a 404); `basecamp` is read-only on the serializer and an item can never be moved. Detail views filter by `basecamp__user=request.user`.
+- Limits: 100 items per basecamp, checked inside `transaction.atomic()` after `select_for_update()` on the Basecamp row; item writes use throttle scope `loadout_write` (120/min), reads are not throttled. Cap errors arrive as `non_field_errors`.
+- `?category=` on the item list is validated by `ItemFilterSerializer` (invalid value = 400).
+- Gear counts: `BasecampViewSet.get_queryset()` annotates `gear_total` / `gear_packed` so a list is ONE query; the serializer falls back to counting only when the annotation is absent. Profile `gear_item_count` counts items across the user's basecamps. Never count per basecamp in a loop (N+1); the guard test compares query counts.
+- Error messages are part of the contract: "Enter a gear item name", "Quantity must be at least 1", "Quantity can be at most 99", "Enter a whole number".
+- Frontend: `useLoadout` owns all item state. Check-off is optimistic with ONE in-flight PATCH per item and rollback to the last server-confirmed value on failure; add/edit/remove wait for the server. Progress (`packed` / `total`) is derived from the item list, never stored. Category tabs filter in the browser; they never change the progress numbers.
+- Gear screens live under the `AppShell` layout route (`/gear`, `/basecamps/:id/loadout`); the Gear tab is active on both. Use `Modal` (native `<dialog>`) for forms and render the form only while the modal is open.
+
+
+

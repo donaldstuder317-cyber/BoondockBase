@@ -1,9 +1,9 @@
 // Single-select chips. aria-pressed tells screen readers which one is active.
-export default function FilterChips({ filters, value, onChange }) {
+export default function FilterChips({ filters, value, onChange, label = 'Filter basecamps' }) {
   return (
     <div
       role="group"
-      aria-label="Filter basecamps"
+      aria-label={label}
       className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1"
     >
       {filters.map((filter) => {

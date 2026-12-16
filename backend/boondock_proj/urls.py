@@ -6,5 +6,6 @@ urlpatterns = [
     path("api/auth/", include("users.urls")),
     path("api/scout/", include("scout.urls")),
     path("api/", include("basecamps.urls")),
+    path("api/", include("loadouts.urls")),
 
 ]
