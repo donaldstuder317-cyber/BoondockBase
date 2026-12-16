@@ -41,7 +41,11 @@ class UserSerializer(serializers.ModelSerializer):
         return obj.basecamps.count()
 
     def get_gear_item_count(self, obj):
-        return 0  # Phase 5: LoadoutItem.objects.filter(basecamp__user=obj).count()
+        # Imported here: loadouts imports basecamps, which imports users, so a top-level import would loop.
+        from loadouts.models import LoadoutItem
+
+        return LoadoutItem.objects.filter(basecamp__user=obj).count()
+
 
 
 class RegisterSerializer(serializers.ModelSerializer):

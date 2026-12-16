@@ -40,9 +40,7 @@ class BasecampSerializer(serializers.ModelSerializer):
     longitude = serializers.DecimalField(
         max_digits=9, decimal_places=6, min_value=-180, max_value=180,
         coerce_to_string=False, required=False,
-    
     )
-    # Placeholders until the LoadoutItem model exists (Phase 5).
     gear_packed_count = serializers.SerializerMethodField()
     gear_total_count = serializers.SerializerMethodField()
 
@@ -74,11 +72,14 @@ class BasecampSerializer(serializers.ModelSerializer):
         }
 
     def get_gear_packed_count(self, obj):
-        return 0  # Phase 5: obj.items.filter(is_packed=True).count()
+        packed = getattr(obj, "gear_packed", None)  # present when loaded through the annotated queryset
+        return packed if packed is not None else obj.items.filter(is_packed=True).count()
 
     def get_gear_total_count(self, obj):
-        return 0  # Phase 5: obj.items.count()
+        total = getattr(obj, "gear_total", None)
+        return total if total is not None else obj.items.count()
 
+    
     def validate(self, attrs):
         both_or_neither = (attrs.get("latitude") is None) == (attrs.get("longitude") is None)
         if self.instance is None and not both_or_neither:

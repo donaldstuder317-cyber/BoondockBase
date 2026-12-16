@@ -1,3 +1,4 @@
+from django.db.models import Count, Q
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
@@ -24,11 +25,14 @@ class BasecampViewSet(viewsets.ModelViewSet):
         return [ScopedRateThrottle()]
 
     def get_queryset(self):
-        queryset = Basecamp.objects.filter(user=self.request.user)
+        queryset = Basecamp.objects.filter(user=self.request.user).annotate(
+            # Counted by the database in the same query, so listing 50 basecamps is still one query.
+            gear_total=Count("items"),
+            gear_packed=Count("items", filter=Q(items__is_packed=True)),
+        )
         if self.action == "list":  # filters apply to the list only, never to one basecamp's detail
             queryset = filter_basecamps(queryset, self.request.query_params)
         return queryset
-
 
 
     @action(detail=True, methods=["post"])
