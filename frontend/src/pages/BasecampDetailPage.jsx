@@ -150,12 +150,13 @@ export default function BasecampDetailPage() {
 
         <LandDisclaimer />
 
-        <div className="space-y-1 pt-2">
-          <Button type="button" disabled>
-            Open Gear Loadout ({basecamp.gear_packed_count}/{basecamp.gear_total_count})
-          </Button>
-          <p className="text-center text-sm text-khaki">Gear loadouts arrive in Phase 5.</p>
-        </div>
+        <Link
+          to={`/basecamps/${id}/loadout`}
+          className="mt-2 block w-full rounded-full bg-olive py-4 text-center font-display text-2xl font-bold uppercase tracking-wide text-cream hover:bg-olive-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream"
+        >
+          Open Gear Loadout ({basecamp.gear_packed_count}/{basecamp.gear_total_count})
+        </Link>
+
       </div>
 
       <Toast message={toast} onDone={clearToast} />
