@@ -18,7 +18,12 @@ const DEFAULT_VIEW = { center: [39.5, -98.35], zoom: 4, key: 0 } // the continen
 function Recenter({ view }) {
   const map = useMap()
   useEffect(() => {
-    if (view.key > 0) map.flyTo(view.center, view.zoom, { duration: 0.8 })
+    if (view.key <= 0) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      map.setView(view.center, view.zoom, { animate: false }) // jump, don't glide
+    } else {
+      map.flyTo(view.center, view.zoom, { duration: 0.8 })
+    }
   }, [map, view])
   return null
 }

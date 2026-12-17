@@ -12,13 +12,17 @@ import RegisterPage from './pages/RegisterPage'
 import GearLoadoutPage from './pages/GearLoadoutPage'
 import GearPage from './pages/GearPage'
 import ScoutPage from './pages/ScoutPage'
-
+import NotFoundPage from './pages/NotFoundPage'
+import RouteEffects from './components/RouteEffects'
+import SkipLink from './components/SkipLink'
 
 
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <SkipLink />
+        <RouteEffects />
         <Routes>
           <Route path="/" element={<Navigate to="/basecamps" replace />} />
           <Route element={<GuestRoute />}>
@@ -40,6 +44,7 @@ export default function App() {
             <Route path="/basecamps/new" element={<BasecampFormPage />} />
             <Route path="/basecamps/:id/edit" element={<BasecampFormPage />} />
           </Route>
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

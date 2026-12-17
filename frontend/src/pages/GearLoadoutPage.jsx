@@ -22,8 +22,17 @@ export default function GearLoadoutPage() {
   const { refreshUser } = useAuth()
 
   const [toast, setToast] = useState('')
-  const clearToast = useCallback(() => setToast(''), [])
-  const loadout = useLoadout(id, { onNotice: setToast })
+  const [undoItem, setUndoItem] = useState(null) // the item that was just removed, while its Undo is on screen
+  const clearToast = useCallback(() => {
+    setToast('')
+    setUndoItem(null)
+  }, [])
+  const loadout = useLoadout(id, {
+    onNotice: (message) => {
+      setUndoItem(null) // a newer message must not inherit an old Undo button
+      setToast(message)
+    },
+  })
 
   const [basecamp, setBasecamp] = useState({ id: null, name: '' })
   const [category, setCategory] = useState('all')
@@ -55,14 +64,36 @@ export default function GearLoadoutPage() {
     setRemovingIds((ids) => [...ids, item.id])
     try {
       await loadout.removeItem(item.id)
-      setToast('Item removed')
+      setUndoItem(item)
+      setToast(`Removed ${item.item_name}`)
       refreshUser() // keeps the profile's gear count in step
     } catch {
+      setUndoItem(null)
       setToast("Couldn't remove item — try again") // the item stays in the list
     } finally {
       setRemovingIds((ids) => ids.filter((x) => x !== item.id))
     }
   }
+
+  // "Undo" re-creates the item (it is deleted for real, so it comes back as a new row at the end of its list).
+  const handleUndo = async () => {
+    const item = undoItem
+    if (!item) return
+    setUndoItem(null)
+    try {
+      await loadout.addItem({
+        item_name: item.item_name,
+        quantity: item.quantity,
+        category: item.category,
+        is_packed: item.is_packed,
+      })
+      setToast(`Restored ${item.item_name}`)
+      refreshUser()
+    } catch {
+      setToast("Couldn't restore item — add it again")
+    }
+  }
+
 
   return (
     <main className="topo-bg min-h-screen px-5 pt-8 pb-6">
@@ -164,7 +195,11 @@ export default function GearLoadoutPage() {
         )}
       </Modal>
 
-      <Toast message={toast} onDone={clearToast} />
+      <Toast
+        message={toast}
+        onDone={clearToast}
+        action={undoItem ? { label: 'Undo', onClick: handleUndo } : undefined}
+      />
     </main>
   )
 }

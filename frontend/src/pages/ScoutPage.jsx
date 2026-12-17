@@ -214,7 +214,7 @@ export default function ScoutPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Flagstaff, AZ or ZIP 86001"
-            className="min-w-0 flex-1 bg-transparent py-3 text-lg text-cream placeholder:text-cream/40 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent py-3 text-lg text-cream placeholder:text-cream/60 focus:outline-none"
           />
         </form>
       </header>

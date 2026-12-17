@@ -16,7 +16,7 @@ export default function TextField({ label, error, className = '', ...props }) {
         id={id}
         aria-invalid={error ? 'true' : 'false'}
         aria-describedby={error ? errorId : undefined}
-        className={`w-full rounded-full border bg-field px-5 py-3.5 text-lg text-cream placeholder:text-cream/40 focus:outline-none focus:ring-2 focus:ring-olive ${
+        className={`w-full rounded-full border bg-field px-5 py-3.5 text-lg text-cream placeholder:text-cream/60 focus:outline-none focus:ring-2 focus:ring-olive ${
           error ? 'border-danger' : 'border-field-line'
         }`}
         {...props}

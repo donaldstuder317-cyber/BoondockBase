@@ -10,6 +10,11 @@ const cache = new Map() // cellKey -> { promise, expires }
 
 const cellKey = (lat, lon) => `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`
 
+// For tests: forget everything cached so one test can't leak into the next.
+export function clearConditionsCache() {
+  cache.clear()
+}
+
 function fetchConditions(latitude, longitude) {
   const key = cellKey(latitude, longitude)
   const hit = cache.get(key)
