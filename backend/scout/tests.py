@@ -1,3 +1,5 @@
+import json
+import time
 from datetime import date
 from unittest import mock
 
@@ -5,7 +7,7 @@ import requests
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIClient, APITestCase
 
 from scout import services
@@ -486,4 +488,488 @@ class ConditionsEndpointTests(APITestCase):
         for _ in range(60):
             self.assertEqual(self.client.get(self.URL, {"lat": "35", "lon": "-111"}).status_code, 200)
         self.assertEqual(self.client.get(self.URL, {"lat": "35", "lon": "-111"}).status_code, 429)
+
+
+OVERPASS_URLS = ["https://overpass-a.example/api/interpreter", "https://overpass-b.example/api/interpreter"]
+
+
+def overpass_response(elements=None, remark=None, content_type="application/json", status=200, body=None):
+    """A streamed Overpass reply. `body` (bytes or a list of byte chunks) overrides the JSON payload."""
+    response = mock.Mock()
+    response.headers = {"Content-Type": content_type}
+    payload = {"version": 0.6, "elements": elements if elements is not None else []}
+    if remark:
+        payload["remark"] = remark
+    if body is None:
+        body = [json.dumps(payload).encode()]
+    response.iter_content.return_value = [body] if isinstance(body, bytes) else body
+    if status >= 400:
+        response.raise_for_status.side_effect = requests.HTTPError(f"{status} error")
+    else:
+        response.raise_for_status.return_value = None
+    return response
+
+
+def camp(osm_id, lat, lon, name="Camp", kind="node", **tags):
+    element = {"type": kind, "id": osm_id, "tags": {"tourism": "camp_site", "name": name, **tags}}
+    if kind == "node":
+        element.update(lat=lat, lon=lon)
+    else:
+        element["center"] = {"lat": lat, "lon": lon}
+    return element
+
+
+@override_settings(OVERPASS_URLS=OVERPASS_URLS)
+class OverpassTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def discover(self, *responses, lat=35.2, lon=-111.65):
+        with mock.patch("scout.services.requests.post", side_effect=list(responses)) as post:
+            result = services.discover_sites(lat, lon)
+        return result, post
+
+    def test_nodes_and_ways_become_sites(self):
+        (sites, stale), _ = self.discover(
+            overpass_response(
+                [
+                    camp(1, 35.21, -111.66, "Forest Road 300", fee="no", motor_vehicle="yes"),
+                    camp(2, 35.30, -111.70, "Ridge Camp", kind="way", backcountry="yes"),
+                ]
+            )
+        )
+        self.assertFalse(stale)
+        self.assertEqual([s["id"] for s in sites], ["node/1", "way/2"])
+        self.assertEqual(sites[0]["name"], "Forest Road 300")
+        self.assertEqual((sites[1]["latitude"], sites[1]["longitude"]), (35.3, -111.7))
+        self.assertEqual((sites[0]["vehicle_access"], sites[1]["vehicle_access"]), ("yes", "unknown"))
+
+    def test_unnamed_sites_get_a_default_name(self):
+        (sites, _), _ = self.discover(overpass_response([camp(1, 35.2, -111.6, name="   ")]))
+        self.assertEqual(sites[0]["name"], "Dispersed campsite")
+
+    def test_private_and_no_access_sites_are_dropped(self):
+        (sites, _), _ = self.discover(
+            overpass_response(
+                [
+                    camp(1, 35.20, -111.60, access="private"),
+                    camp(2, 35.21, -111.61, access="no"),
+                    camp(3, 35.22, -111.62, access="yes"),
+                    camp(4, 35.23, -111.63),
+                ]
+            )
+        )
+        self.assertEqual([s["id"] for s in sites], ["node/3", "node/4"])
+
+    def test_nearby_duplicates_are_merged(self):
+        (sites, _), _ = self.discover(
+            overpass_response(
+                [
+                    camp(1, 35.2000, -111.6000),
+                    camp(2, 35.2001, -111.6000),  # about 11 m away: the same camp mapped twice
+                    camp(3, 35.2010, -111.6000),  # about 110 m away: a different camp
+                ]
+            )
+        )
+        self.assertEqual([s["id"] for s in sites], ["node/1", "node/3"])
+
+    def test_malformed_elements_are_skipped(self):
+        (sites, _), _ = self.discover(
+            overpass_response(
+                [
+                    {"type": "node", "id": 1, "tags": {}},  # no coordinates
+                    {"type": "relation", "id": 2, "lat": 35.2, "lon": -111.6},  # unsupported type
+                    {"type": "node", "id": "x", "lat": 35.2, "lon": -111.6},  # id isn't a number
+                    {"type": "node", "id": 3, "lat": 95, "lon": 0},  # impossible latitude
+                    camp(4, 35.2, -111.6),
+                ]
+            )
+        )
+        self.assertEqual([s["id"] for s in sites], ["node/4"])
+
+    def test_vehicle_access_values(self):
+        cases = {
+            "yes": "yes", "designated": "yes", "permissive": "yes", "destination": "yes",
+            "no": "no", "private": "no", "": "unknown", "maybe": "unknown",
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(services._vehicle_access({"motor_vehicle": value}), expected)
+        self.assertEqual(services._vehicle_access({}), "unknown")
+
+    def test_results_are_cached_per_cell(self):
+        with mock.patch("scout.services.requests.post", return_value=overpass_response([camp(1, 35.2, -111.6)])) as post:
+            services.discover_sites(35.2001, -111.6501)
+            services.discover_sites(35.2049, -111.6451)  # a different point in the same 2-decimal cell
+        self.assertEqual(post.call_count, 1)
+
+    def test_the_query_and_request_settings(self):
+        _, post = self.discover(overpass_response([]))
+        query = post.call_args.kwargs["data"]["data"]
+        for expected in ('["fee"="no"]', '["backcountry"="yes"]', "around:40234,35.20000,-111.65000",
+                         "[out:json]", "out center"):
+            self.assertIn(expected, query)
+        self.assertEqual(post.call_args.args[0], OVERPASS_URLS[0])
+        self.assertEqual(post.call_args.kwargs["headers"]["User-Agent"], settings.APP_USER_AGENT)
+        self.assertIn("timeout", post.call_args.kwargs)
+        self.assertIs(post.call_args.kwargs["allow_redirects"], False)
+
+    def test_a_failing_endpoint_falls_through_to_the_next(self):
+        bad_json = overpass_response(body=b"not json")
+        no_elements = overpass_response(body=b'{"version": 0.6}')
+        infinity = overpass_response(body=b'{"elements": [{"type":"node","id":1,"lat":Infinity,"lon":0}]}')
+        too_big = overpass_response(body=[b"x" * 600_000, b"x" * 600_000])  # no Content-Length header
+        failures = {
+            "timeout": requests.Timeout(),
+            "connection error": requests.ConnectionError(),
+            "http 502": overpass_response(status=502),
+            "html page served with HTTP 200": overpass_response(content_type="text/html; charset=utf-8"),
+            "runtime-error remark": overpass_response(
+                [camp(9, 35.2, -111.6)], remark='runtime error: Query timed out in "query" at line 1.'
+            ),
+            "invalid json": bad_json,
+            "no elements key": no_elements,
+            "Infinity literal": infinity,
+            "body over the size cap, no Content-Length": too_big,
+        }
+        good = overpass_response([camp(1, 35.2, -111.6)])
+        for name, failure in failures.items():
+            with self.subTest(name):
+                cache.clear()
+                (sites, stale), post = self.discover(failure, good)
+                self.assertEqual([s["id"] for s in sites], ["node/1"])
+                self.assertEqual(post.call_count, 2)
+
+    def test_when_every_endpoint_fails_it_raises_and_caches_nothing(self):
+        with mock.patch("scout.services.requests.post", side_effect=requests.Timeout()) as post:
+            with self.assertRaises(services.ExternalServiceError):
+                services.discover_sites(35.2, -111.65)
+        self.assertEqual(post.call_count, len(OVERPASS_URLS))
+        cache.delete("overpass:slot")  # the 2-second gate is covered by its own test
+        (sites, _), _ = self.discover(overpass_response([camp(1, 35.2, -111.6)]))
+        self.assertEqual(len(sites), 1)
+
+    def test_stale_results_are_served_when_every_endpoint_fails(self):
+        self.discover(overpass_response([camp(1, 35.2, -111.6)]))
+        cache.delete(services._key("discover", 35.2, -111.65, 2))  # the 12 h copy expires; the stale one lives on
+        cache.delete("overpass:slot")
+        with mock.patch("scout.services.requests.post", side_effect=requests.Timeout()):
+            sites, stale = services.discover_sites(35.2, -111.65)
+        self.assertTrue(stale)
+        self.assertEqual(sites[0]["id"], "node/1")
+
+    def test_upstream_attempts_are_limited_app_wide(self):
+        with mock.patch.object(services, "OVERPASS_GATE_WAIT_S", 0), mock.patch(
+            "scout.services.requests.post", return_value=overpass_response([camp(1, 35.2, -111.6)])
+        ) as post:
+            services.discover_sites(35.2, -111.65)
+            with self.assertRaises(services.ExternalServiceError):
+                services.discover_sites(40.0, -105.0)  # another cell, so not cached, and the gate is taken
+        self.assertEqual(post.call_count, 1)
+
+    def test_a_request_that_loses_the_gate_waits_for_it_instead_of_failing(self):
+        taken = [False, False, True]  # busy twice, then free
+        with mock.patch("scout.services.cache.add", side_effect=lambda *a, **k: taken.pop(0)), mock.patch(
+            "scout.services.time.sleep"
+        ) as sleep, mock.patch(
+            "scout.services.requests.post", return_value=overpass_response([camp(1, 35.2, -111.6)])
+        ) as post:
+            sites, stale = services.discover_sites(35.2, -111.65)
+        self.assertEqual((len(sites), stale, post.call_count, sleep.call_count), (1, False, 1, 2))
+
+    def test_a_waiting_request_uses_the_cell_filled_by_the_one_holding_the_gate(self):
+        key = services._key("discover", 35.2, -111.65, 2)
+        filled = [{"id": "node/7"}]
+        with mock.patch("scout.services.cache.add", return_value=False), mock.patch(
+            "scout.services.cache.get", side_effect=[None, None, filled]
+        ), mock.patch("scout.services.time.sleep"), mock.patch("scout.services.requests.post") as post:
+            sites, stale = services.discover_sites(35.2, -111.65)
+        self.assertEqual((sites, stale, post.call_count), (filled, False, 0))
+        self.assertTrue(key)
+
+    def test_hostile_elements_are_skipped_not_fatal(self):
+        (sites, _), _ = self.discover(
+            overpass_response(
+                [
+                    {"type": "node", "id": 1, "lat": 35.20, "lon": -111.6, "tags": "oops"},  # tags a string
+                    {"type": "node", "id": 2, "lat": 35.21, "lon": -111.6, "tags": ["a"]},  # tags a list
+                    {"type": "node", "id": 3, "lat": 35.22, "lon": -111.6, "tags": {"name": 5}},  # name a number
+                    {"type": "node", "id": 4, "lat": 35.23, "lon": -111.6, "tags": {"name": ["x"]}},
+                    {"type": "node", "id": 5, "lat": "35.24", "lon": -111.6},  # coordinates must be numbers
+                    {"type": "node", "id": True, "lat": 35.25, "lon": -111.6},  # a bool is not an id
+                    {"type": "node", "id": 10**16, "lat": 35.26, "lon": -111.6},  # too many digits to save
+                    {"type": "node", "id": 6, "lat": 1e308, "lon": 0},  # a finite number, but not a latitude
+                    "not even a dict",
+                    None,
+                    camp(8, 35.30, -111.7, access=["private"], motor_vehicle={"x": 1}),
+                ]
+            )
+        )
+        self.assertEqual([s["id"] for s in sites], ["node/3", "node/4", "node/8"])
+        self.assertEqual([s["name"] for s in sites[:2]], ["Dispersed campsite"] * 2)
+        self.assertEqual(sites[2]["vehicle_access"], "unknown")
+
+    def test_names_are_stripped_of_control_and_bidi_characters(self):
+        raw = "Ridge\u202e Camp\u200b\x00\n  Two\u2028"
+        (sites, _), _ = self.discover(overpass_response([camp(1, 35.2, -111.6, name=raw)]))
+        self.assertEqual(sites[0]["name"], "Ridge Camp Two")
+
+    def test_only_ascii_numeric_ids_are_emitted(self):
+        self.assertIsNone(services._parse_site({"type": "node", "id": 0, "lat": 35, "lon": -111}))
+        self.assertIsNotNone(services._parse_site({"type": "node", "id": 10**15 - 1, "lat": 35, "lon": -111}))
+
+
+class OverpassSettingsTests(SimpleTestCase):
+    """OVERPASS_URLS is trusted config, but the server POSTs to it, so it is validated at startup."""
+
+    def load(self, urls, debug):
+        import importlib
+        import os
+
+        env = {"OVERPASS_URLS": urls, "DEBUG": "true" if debug else "false", "DJANGO_SECRET_KEY": "x"}
+        with mock.patch.dict(os.environ, env):
+            from boondock_proj import settings as project_settings
+
+            return importlib.reload(project_settings)
+
+    def tearDown(self):
+        import importlib
+
+        from boondock_proj import settings as project_settings
+
+        importlib.reload(project_settings)
+
+    def test_https_urls_are_accepted(self):
+        self.assertEqual(self.load("https://a.example/api/interpreter", False).OVERPASS_URLS,
+                         ["https://a.example/api/interpreter"])
+
+    def test_bad_urls_fail_fast(self):
+        from django.core.exceptions import ImproperlyConfigured
+
+        for bad in ["http://a.example/x", "file:///etc/passwd", "ftp://a.example/x", "https://",
+                    "https://user:pw@a.example/x", "a.example/x"]:
+            with self.subTest(bad), self.assertRaises(ImproperlyConfigured):
+                self.load(bad, False)
+
+    def test_plain_http_is_allowed_only_in_debug(self):
+        self.assertEqual(self.load("http://127.0.0.1:9/x", True).OVERPASS_URLS, ["http://127.0.0.1:9/x"])
+
+
+class BatchElevationTests(SimpleTestCase):
+    POINTS = [(35.1983, -111.6513), (33.45, -112.07)]
+
+    def setUp(self):
+        cache.clear()
+
+    @mock.patch("scout.services.requests.get")
+    def test_many_points_use_one_request_and_are_cached_per_point(self, get):
+        get.return_value = fake_response({"elevation": [2105.0, 335.0]})
+        result = services.get_elevations_ft(self.POINTS)
+        self.assertEqual(result, {self.POINTS[0]: 6906, self.POINTS[1]: 1099})
+        self.assertEqual(get.call_count, 1)
+        params = get.call_args.kwargs["params"]
+        self.assertEqual(params["latitude"], "35.1983,33.4500")
+        self.assertEqual(params["longitude"], "-111.6513,-112.0700")
+        services.get_elevations_ft(self.POINTS)
+        self.assertEqual(get.call_count, 1)  # both points came from the cache
+
+    @mock.patch("scout.services.requests.get")
+    def test_one_bad_value_only_affects_its_own_point(self, get):
+        get.return_value = fake_response({"elevation": [2105.0, None]})
+        result = services.get_elevations_ft(self.POINTS)
+        self.assertEqual(result[self.POINTS[0]], 6906)
+        self.assertIsNone(result[self.POINTS[1]])
+        get.return_value = fake_response({"elevation": [335.0]})
+        services.get_elevations_ft(self.POINTS)  # only the missing point is requested again
+        self.assertEqual(get.call_args.kwargs["params"]["latitude"], "33.4500")
+
+    def test_failures_return_none_and_cache_nothing(self):
+        scenarios = {
+            "timeout": {"side_effect": requests.Timeout()},
+            "http 500": {"return_value": fake_response({}, status=500)},
+            "count mismatch": {"return_value": fake_response({"elevation": [1.0]})},
+            "missing key": {"return_value": fake_response({})},
+        }
+        for name, config in scenarios.items():
+            with self.subTest(name), mock.patch("scout.services.requests.get", **config):
+                cache.clear()
+                result = services.get_elevations_ft(self.POINTS)
+                self.assertEqual(result, {self.POINTS[0]: None, self.POINTS[1]: None})
+
+    def test_more_than_100_points_are_split_into_batches(self):
+        points = [(35 + i * 0.01, -111.0) for i in range(101)]
+
+        def respond(url, **kwargs):
+            return fake_response({"elevation": [100.0] * len(kwargs["params"]["latitude"].split(","))})
+
+        with mock.patch("scout.services.requests.get", side_effect=respond) as get:
+            result = services.get_elevations_ft(points)
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual(set(result.values()), {328})
+
+
+class SiteEnrichmentTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    @staticmethod
+    def site(n, lat=35.0):
+        return {"id": f"node/{n}", "name": f"Site {n}", "latitude": lat, "longitude": -111.0, "vehicle_access": "yes"}
+
+    def test_land_status_is_checked_for_every_site(self):
+        sites = [self.site(1, 35.0), self.site(2, 35.1), self.site(3, 35.2)]
+        statuses = {35.0: "public_usfs", 35.1: "restricted", 35.2: "unverified"}
+
+        def fake(lat, lon):
+            return {"status": statuses[round(lat, 1)], "unit_name": f"Unit {round(lat, 1)}"}
+
+        with mock.patch("scout.services.check_land_status", side_effect=fake):
+            lands = services._classify_sites(sites)
+        self.assertEqual([lands[s["id"]]["status"] for s in sites], ["public_usfs", "restricted", "unverified"])
+        self.assertEqual(lands["node/2"]["unit_name"], "Unit 35.1")
+
+    def test_one_failing_lookup_does_not_break_the_others(self):
+        sites = [self.site(1, 35.0), self.site(2, 35.1)]
+
+        def fake(lat, lon):
+            if round(lat, 1) == 35.0:
+                raise RuntimeError("boom")
+            return {"status": "restricted", "unit_name": None}
+
+        with mock.patch("scout.services.check_land_status", side_effect=fake):
+            lands = services._classify_sites(sites)
+        self.assertEqual(lands["node/1"]["status"], "unavailable")
+        self.assertEqual(lands["node/2"]["status"], "restricted")
+
+    def test_a_slow_lookup_is_given_up_on_at_the_deadline(self):
+        sites = [self.site(1, 35.0), self.site(2, 35.1)]
+
+        def fake(lat, lon):
+            if round(lat, 1) == 35.0:
+                time.sleep(0.6)
+            return {"status": "public_usfs", "unit_name": None}
+
+        started = time.monotonic()
+        with mock.patch.object(services, "LAND_DEADLINE_S", 0.1), mock.patch(
+            "scout.services.check_land_status", side_effect=fake
+        ):
+            lands = services._classify_sites(sites)
+        self.assertLess(time.monotonic() - started, 0.5)  # did not wait for the slow one
+        self.assertEqual(lands["node/1"]["status"], "unavailable")
+        self.assertEqual(lands["node/2"]["status"], "public_usfs")
+
+
+class DiscoverTests(SimpleTestCase):
+    CENTER = (35.1983, -111.6513, "Flagstaff, Coconino County, Arizona, United States")
+    LAND = {"status": "public_usfs", "unit_name": "Coconino National Forest"}
+
+    @staticmethod
+    def raw_sites(count):
+        return [
+            {"id": f"node/{i}", "name": f"Site {i}", "latitude": 35.2 + i * 0.01,
+             "longitude": -111.65, "vehicle_access": "yes"}
+            for i in range(count)
+        ]
+
+    def run_discover(self, sites, stale=False):
+        with (
+            mock.patch("scout.services.coordinates_for", return_value=self.CENTER),
+            mock.patch("scout.services.discover_sites", return_value=(sites, stale)),
+            mock.patch("scout.services.get_elevations_ft", side_effect=lambda pts: {p: 7000 for p in pts}),
+            mock.patch("scout.services.check_land_status", return_value=self.LAND),
+        ):
+            return services.discover("Flagstaff, AZ")
+
+    def test_discover_attaches_distance_elevation_and_land_nearest_first(self):
+        result = self.run_discover(self.raw_sites(40))
+        self.assertEqual(len(result["sites"]), 30)  # capped
+        distances = [s["distance_mi"] for s in result["sites"]]
+        self.assertEqual(distances, sorted(distances))
+        first = result["sites"][0]
+        self.assertEqual((first["elevation_ft"], first["land_status"]), (7000, "public_usfs"))
+        self.assertEqual(first["land_unit_name"], "Coconino National Forest")
+        self.assertEqual(result["center"], {"latitude": 35.1983, "longitude": -111.6513})
+        self.assertEqual(result["radius_miles"], 25)
+        self.assertFalse(result["stale"])
+
+    def test_the_stale_flag_is_passed_through(self):
+        self.assertTrue(self.run_discover(self.raw_sites(2), stale=True)["stale"])
+
+    def test_no_sites_is_a_normal_empty_result(self):
+        result = self.run_discover([])
+        self.assertEqual(result["sites"], [])
+
+
+class DiscoverEndpointTests(APITestCase):
+    URL = "/api/scout/discover/"
+    RESULT = {"query": "x", "label": "x", "center": {"latitude": 1, "longitude": 2},
+              "radius_miles": 25, "stale": False, "sites": []}
+
+    def setUp(self):
+        cache.clear()  # throttle counters live in Redis and must not leak between tests
+        self.user = User.objects.create_user(
+            username="scouter", email="scouter@example.com", password="Sup3r-Secret-Pass!"
+        )
+        self.client.force_authenticate(self.user)
+
+    def test_requires_login(self):
+        self.assertEqual(APIClient().get(self.URL, {"q": "86001"}).status_code, 401)
+
+    def test_a_query_is_required_and_length_limited(self):
+        self.assertEqual(self.client.get(self.URL).status_code, 400)
+        self.assertEqual(self.client.get(self.URL, {"q": "x" * 201}).status_code, 400)
+
+    @mock.patch("scout.views.discover", return_value=RESULT)
+    def test_returns_the_discovery_result(self, discover):
+        res = self.client.get(self.URL, {"q": "86001"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["radius_miles"], 25)
+        discover.assert_called_once_with("86001")
+
+    @mock.patch("scout.views.discover", side_effect=services.LocationNotFound("x"))
+    def test_an_unknown_place_is_a_404_with_the_specified_message(self, _discover):
+        res = self.client.get(self.URL, {"q": "zzzzqqqq"})
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.data["detail"], "No location found for 'zzzzqqqq' — try a nearby town or ZIP")
+
+    @mock.patch("scout.views.discover", side_effect=services.ExternalServiceError("down"))
+    def test_a_busy_map_service_is_a_503_with_the_specified_message(self, _discover):
+        res = self.client.get(self.URL, {"q": "86001"})
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.data["detail"], "Map service busy — try again in a moment")
+
+    @mock.patch("scout.views.discover", return_value=RESULT)
+    def test_searches_are_rate_limited(self, _discover):
+        for _ in range(6):
+            self.assertEqual(self.client.get(self.URL, {"q": "86001"}).status_code, 200)
+        self.assertEqual(self.client.get(self.URL, {"q": "86001"}).status_code, 429)
+
+
+class InspectEndpointTests(APITestCase):
+    URL = "/api/scout/inspect/"
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(
+            username="inspector", email="inspector@example.com", password="Sup3r-Secret-Pass!"
+        )
+        self.client.force_authenticate(self.user)
+
+    def test_requires_login(self):
+        self.assertEqual(APIClient().get(self.URL, {"lat": 35, "lon": -111}).status_code, 401)
+
+    def test_validates_coordinates(self):
+        for params in [{}, {"lat": "35"}, {"lat": "999", "lon": "0"}, {"lat": "nan", "lon": "0"}]:
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(self.URL, params).status_code, 400)
+
+    @mock.patch("scout.views.inspect_point")
+    def test_returns_land_status_and_elevation(self, inspect):
+        inspect.return_value = {"latitude": 35.0, "longitude": -111.55, "elevation_ft": 7000,
+                                "land_status": "public_usfs", "land_unit_name": "Coconino National Forest"}
+        res = self.client.get(self.URL, {"lat": "35.0", "lon": "-111.55"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["land_status"], "public_usfs")
+        inspect.assert_called_once_with(35.0, -111.55)
+
 

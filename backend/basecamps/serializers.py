@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
@@ -31,8 +31,19 @@ def _to_decimal(value):
     return Decimal(f"{float(value):.6f}")
 
 
+class AlreadySaved(APIException):
+    status_code = 409
+    default_code = "already_saved"
+
+    def __init__(self, existing_id):
+        super().__init__({"detail": "You've already saved this site", "existing_id": str(existing_id)})
+
+
 class BasecampSerializer(serializers.ModelSerializer):
     # Optional: if the client omits them, the server geocodes location_query itself.
+    gear_packed_count = serializers.SerializerMethodField()
+    gear_total_count = serializers.SerializerMethodField()
+
     latitude = serializers.DecimalField(
         max_digits=9, decimal_places=6, min_value=-90, max_value=90,
         coerce_to_string=False, required=False,
@@ -41,8 +52,12 @@ class BasecampSerializer(serializers.ModelSerializer):
         max_digits=9, decimal_places=6, min_value=-180, max_value=180,
         coerce_to_string=False, required=False,
     )
-    gear_packed_count = serializers.SerializerMethodField()
-    gear_total_count = serializers.SerializerMethodField()
+    # Where a basecamp came from ("node/123" = an OpenStreetMap site saved from Scout). It only
+    # prevents duplicates; it never decides anything about the site itself.
+    # [0-9], not \d: \d also matches other scripts' digits, which would slip past the unique check.
+    osm_id = serializers.RegexField(
+        r"^(node|way)/[0-9]{1,15}\Z", required=False, allow_blank=True, max_length=40
+    )
 
     class Meta:
         model = Basecamp
@@ -57,6 +72,7 @@ class BasecampSerializer(serializers.ModelSerializer):
             "vehicle_clearance",
             "cell_signal",
             "notes",
+            "osm_id",
             "gear_packed_count",
             "gear_total_count",
             "created_at",
@@ -79,12 +95,24 @@ class BasecampSerializer(serializers.ModelSerializer):
         total = getattr(obj, "gear_total", None)
         return total if total is not None else obj.items.count()
 
-    
+    @staticmethod
+    def _existing_site(user, osm_id):
+        """The user's basecamp for this OpenStreetMap site, or None."""
+        if not osm_id:
+            return None
+        return Basecamp.objects.filter(user=user, osm_id=osm_id).only("pk").first()
+
     def validate(self, attrs):
         both_or_neither = (attrs.get("latitude") is None) == (attrs.get("longitude") is None)
         if self.instance is None and not both_or_neither:
             raise serializers.ValidationError({"latitude": "Provide both latitude and longitude"})
         if self.instance is None:
+            # Cheap early answer, before any slow upstream lookups. The locked check in create()
+            # and the database constraint remain the authority.
+            user = self.context["request"].user
+            existing = self._existing_site(user, attrs.get("osm_id"))
+            if existing:
+                raise AlreadySaved(existing.pk)
             owned = Basecamp.objects.filter(user=self.context["request"].user).count()
             if owned >= MAX_BASECAMPS_PER_USER:
                 raise serializers.ValidationError(
@@ -116,15 +144,28 @@ class BasecampSerializer(serializers.ModelSerializer):
         validated_data.update(
             self._verified_fields(validated_data["location_query"], latitude, longitude)
         )
-        # The slow lookups above widen the window for a race, so re-check the cap under a row lock
-        # on the user: parallel creates for one user take turns and cannot all pass the count.
-        with transaction.atomic():
-            type(user).objects.select_for_update().get(pk=user.pk)
-            if Basecamp.objects.filter(user=user).count() >= MAX_BASECAMPS_PER_USER:
-                raise serializers.ValidationError(
-                    f"You can save up to {MAX_BASECAMPS_PER_USER} basecamps"
-                )
-            return Basecamp.objects.create(user=user, **validated_data)
+
+        # The slow lookups above widen the window for a race, so re-check under a row lock on the
+        # user: parallel creates for one user take turns and cannot all pass the checks below.
+        osm_id = validated_data.get("osm_id")
+        try:
+            with transaction.atomic():
+                type(user).objects.select_for_update().get(pk=user.pk)
+                existing = self._existing_site(user, osm_id)
+                if existing:
+                    raise AlreadySaved(existing.pk)
+                if Basecamp.objects.filter(user=user).count() >= MAX_BASECAMPS_PER_USER:
+                    raise serializers.ValidationError(
+                        f"You can save up to {MAX_BASECAMPS_PER_USER} basecamps"
+                    )
+                return Basecamp.objects.create(user=user, **validated_data)
+        except IntegrityError:
+            # Backstop: the partial unique constraint won a race the lock didn't cover (the lock is
+            # a no-op on SQLite). Answer exactly as the normal duplicate path does.
+            existing = self._existing_site(user, osm_id)
+            if existing:
+                raise AlreadySaved(existing.pk)
+            raise
 
     def reverify(self, instance):
         verified = describe_point(float(instance.latitude), float(instance.longitude))
@@ -133,6 +174,8 @@ class BasecampSerializer(serializers.ModelSerializer):
         instance.save(update_fields=[*verified, "updated_at"])
 
     def update(self, instance, validated_data):
+        validated_data.pop("osm_id", None)  # where a basecamp came from never changes
+
         query = validated_data.get("location_query", instance.location_query)
         coordinates_changed = "latitude" in validated_data or "longitude" in validated_data
         if coordinates_changed:

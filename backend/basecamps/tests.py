@@ -366,3 +366,121 @@ class BasecampFilterTests(APITestCase):
         self.assertEqual(str(res.data["name"][0]), "Required field")
         self.a.refresh_from_db()
         self.assertEqual(self.a.name, "A")
+
+
+class BasecampOsmTests(APITestCase):
+    """Saving a site from Scout: osm_id makes the save idempotent."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username="scouter", email="scouter@example.com", password=PASSWORD)
+        self.other = User.objects.create_user(username="otherscout", email="otherscout@example.com", password=PASSWORD)
+        self.client.force_authenticate(self.user)
+        patcher = mock.patch(
+            "basecamps.serializers.describe_point",
+            return_value={"elevation_ft": 7000, "land_status": "public_usfs"},
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def payload(self, **extra):
+        data = {
+            "name": "Forest Road 300 Site", "location_query": "Forest Road 300 Site",
+            "latitude": 35.1, "longitude": -111.6, "osm_id": "node/123",
+        }
+        data.update(extra)
+        return data
+
+    def test_a_scouted_site_is_saved_with_server_verified_fields(self):
+        res = self.client.post(LIST_URL, self.payload(), format="json")
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.data["osm_id"], "node/123")
+        self.assertEqual((res.data["land_status"], res.data["elevation_ft"]), ("public_usfs", 7000))
+        self.assertEqual(res.data["vehicle_clearance"], self.user.default_vehicle_clearance)
+
+    def test_saving_the_same_site_twice_is_a_409_naming_the_existing_basecamp(self):
+        first = self.client.post(LIST_URL, self.payload(), format="json")
+        second = self.client.post(LIST_URL, self.payload(name="Another name"), format="json")
+        self.assertEqual(second.status_code, 409)
+        self.assertEqual(str(second.data["existing_id"]), str(first.data["id"]))
+        self.assertEqual(Basecamp.objects.filter(user=self.user).count(), 1)
+
+    def test_another_user_can_save_the_same_site(self):
+        self.client.post(LIST_URL, self.payload(), format="json")
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.post(LIST_URL, self.payload(), format="json").status_code, 201)
+
+    def test_osm_id_must_look_like_an_osm_id(self):
+        for bad in ["relation/1", "node/abc", "node/", "../etc/passwd", "node/1234567890123456", "node/12 3"]:
+            with self.subTest(osm_id=bad):
+                res = self.client.post(LIST_URL, self.payload(osm_id=bad), format="json")
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("osm_id", res.data)
+
+    def test_osm_id_cannot_be_changed_after_saving(self):
+        camp = self.client.post(LIST_URL, self.payload(), format="json").data
+        res = self.client.patch(detail_url(camp["id"]), {"osm_id": "node/999"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["osm_id"], "node/123")
+
+    def test_basecamps_without_an_osm_id_are_unaffected(self):
+        for name in ("A", "B"):
+            res = self.client.post(LIST_URL, {"name": name, "location_query": "35, -111"}, format="json")
+            self.assertEqual(res.status_code, 201)
+            self.assertEqual(res.data["osm_id"], "")
+
+    def test_the_database_enforces_one_site_per_user(self):
+        fields = dict(name="x", location_query="x", latitude=35, longitude=-111,
+                      vehicle_clearance="awd", osm_id="node/5")
+        Basecamp.objects.create(user=self.user, **fields)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Basecamp.objects.create(user=self.user, **fields)
+
+    def test_the_list_includes_osm_id_so_scout_can_mark_saved_sites(self):
+        self.client.post(LIST_URL, self.payload(), format="json")
+        res = self.client.get(LIST_URL)
+        self.assertEqual(res.data[0]["osm_id"], "node/123")
+
+    def test_unicode_digits_cannot_dodge_the_duplicate_check(self):
+        res = self.client.post(LIST_URL, self.payload(osm_id="node/\u0661\u0662\u0663"), format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("osm_id", res.data)
+        res = self.client.post(LIST_URL, self.payload(osm_id="node/12\n3"), format="json")
+        self.assertEqual(res.status_code, 400)  # an embedded newline is not accepted either
+
+    def test_a_duplicate_is_refused_before_any_upstream_lookup(self):
+        self.client.post(LIST_URL, self.payload(), format="json")
+        with mock.patch("basecamps.serializers.describe_point") as lookup:
+            res = self.client.post(LIST_URL, self.payload(), format="json")
+        self.assertEqual(res.status_code, 409)
+        lookup.assert_not_called()
+
+    def test_the_409_never_names_another_users_basecamp(self):
+        theirs = self.client.post(LIST_URL, self.payload(), format="json").data
+        self.client.force_authenticate(self.other)
+        mine = self.client.post(LIST_URL, self.payload(), format="json")
+        self.assertEqual(mine.status_code, 201)
+        again = self.client.post(LIST_URL, self.payload(), format="json")
+        self.assertEqual(again.status_code, 409)
+        self.assertEqual(str(again.data["existing_id"]), str(mine.data["id"]))
+        self.assertNotEqual(str(again.data["existing_id"]), str(theirs["id"]))
+
+    def test_an_integrity_error_race_becomes_the_same_409(self):
+        from basecamps.serializers import BasecampSerializer
+
+        winner = Basecamp.objects.create(
+            user=self.user, name="x", location_query="x", latitude=35, longitude=-111,
+            vehicle_clearance="awd", osm_id="node/123",
+        )
+        real = BasecampSerializer._existing_site
+        calls = []
+
+        def blind_until_the_race_is_lost(user, osm_id):
+            calls.append(1)
+            return None if len(calls) <= 2 else real(user, osm_id)  # validate() and the locked check miss it
+
+        with mock.patch.object(BasecampSerializer, "_existing_site", side_effect=blind_until_the_race_is_lost):
+            res = self.client.post(LIST_URL, self.payload(), format="json")
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(str(res.data["existing_id"]), str(winner.pk))
+        self.assertEqual(Basecamp.objects.filter(user=self.user).count(), 1)

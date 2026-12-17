@@ -4,6 +4,9 @@ import os
 import warnings
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -25,6 +28,27 @@ APP_USER_AGENT = os.environ.get("APP_USER_AGENT", "BoondockBase/1.0")
 if not DEBUG and "APP_USER_AGENT" not in os.environ:
     # Nominatim's usage policy wants an identifying User-Agent with contact info. Set it via env.
     warnings.warn("APP_USER_AGENT is not set; set it to 'AppName/1.0 (contact)' in production")
+# Public Overpass servers are volunteer-run and often busy, so we try several, in this order.
+OVERPASS_URLS = env_list(
+    "OVERPASS_URLS",
+    "https://overpass-api.de/api/interpreter,"
+    "https://overpass.kumi.systems/api/interpreter,"
+    "https://overpass.private.coffee/api/interpreter",
+)
+# The server POSTs to these, so a bad value is a server-side request forgery risk: fail fast.
+# Plain http (for a local test double) is only accepted when DEBUG is on; no embedded credentials.
+for _url in OVERPASS_URLS:
+    _parts = urlsplit(_url)
+    if (
+        _parts.scheme not in (("http", "https") if DEBUG else ("https",))
+        or not _parts.hostname
+        or _parts.username
+        or _parts.password
+    ):
+        raise ImproperlyConfigured(
+            "OVERPASS_URLS entries must be https URLs with a hostname (http only when DEBUG is on)"
+        )
+
 
 
 INSTALLED_APPS = [
@@ -123,6 +147,7 @@ REST_FRAMEWORK = {
         "scout": "30/min",  # land-check, per user; protects the free third-party APIs we proxy
         "scout_locate": "10/min",  # locate fans out to up to 3 upstream calls
         "scout_conditions": "60/min",  # a cache miss is a live Open-Meteo call; the client caches per location
+        "scout_discover": "6/min",  # one search can fan out to geocoding, Overpass, elevation and up to 30 land checks
         "basecamp_write": "20/min",  # create/update can trigger the same upstream lookups
         "loadout_write": "120/min",  # no outside APIs here; high enough for fast check-off, low enough to stop abuse
     },

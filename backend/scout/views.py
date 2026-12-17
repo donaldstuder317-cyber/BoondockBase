@@ -8,9 +8,12 @@ from .services import (
     ExternalServiceError,
     LocationNotFound,
     check_land_status,
+    discover,
     get_conditions,
+    inspect_point,
     resolve_location,
 )
+
 
 
 
@@ -61,3 +64,35 @@ class ConditionsView(APIView):
             return Response(
                 {"detail": "Weather temporarily unavailable — refresh to retry"}, status=503
             )
+
+class DiscoverView(APIView):
+    """GET /api/scout/discover/?q=Flagstaff, AZ  ->  nearby dispersed campsites with land status."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "scout_discover"
+
+    def get(self, request):
+        serializer = LocateQuerySerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        q = serializer.validated_data["q"]
+        try:
+            return Response(discover(q))
+        except LocationNotFound:
+            return Response(
+                {"detail": f"No location found for '{q[:60]}' — try a nearby town or ZIP"}, status=404
+            )
+        except ExternalServiceError:
+            return Response({"detail": "Map service busy — try again in a moment"}, status=503)
+
+
+class InspectView(APIView):
+    """GET /api/scout/inspect/?lat=&lon=  ->  land status and elevation of one tapped point."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "scout"
+
+    def get(self, request):
+        serializer = CoordinateSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        lat, lon = serializer.validated_data["lat"], serializer.validated_data["lon"]
+        return Response(inspect_point(lat, lon))

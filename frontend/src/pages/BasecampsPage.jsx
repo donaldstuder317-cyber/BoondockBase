@@ -91,10 +91,13 @@ export default function BasecampsPage() {
             >
               + Add Basecamp
             </Link>
-            <Button type="button" variant="secondary" disabled>
+            <Link
+              to="/scout"
+              className="block w-full rounded-full border border-field-line py-4 text-center font-display text-2xl font-bold uppercase tracking-wide text-cream hover:bg-ink"
+            >
               Scout public land
-            </Button>
-            <p className="text-sm text-khaki">The Scout map arrives in Phase 6.</p>
+            </Link>
+
           </section>
         )}
 

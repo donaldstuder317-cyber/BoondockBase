@@ -29,6 +29,8 @@ class Basecamp(models.Model):
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    osm_id = models.CharField(max_length=40, blank=True, default="")  # e.g. "node/12345", set when saved from Scout
+
 
     class Meta:
         ordering = ["-created_at"]
@@ -42,6 +44,12 @@ class Basecamp(models.Model):
                 ),
                 name="basecamp_valid_coordinates",
             ),
+            models.UniqueConstraint(
+                fields=["user", "osm_id"],
+                condition=~models.Q(osm_id=""),
+                name="unique_basecamp_per_osm_site",
+            ),
+
         ]
 
     def __str__(self):

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import api, { setAuthFailureHandler } from '../api/client'
 import { AuthContext } from './authContext'
+import { clearLastSearch } from '../utils/lastSearch'
 
 export default function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
@@ -10,6 +11,7 @@ export default function AuthProvider({ children }) {
     let active = true
     // If a session can't be recovered (refresh failed), drop the user; route guards redirect.
     setAuthFailureHandler(() => {
+      clearLastSearch() // the session ended without a logout: don't leave search history behind
       if (active) setUser(null)
     })
 
@@ -20,6 +22,7 @@ export default function AuthProvider({ children }) {
         const { data } = await api.get('/auth/profile/')
         if (active) setUser(data)
       } catch {
+        clearLastSearch() // no valid session on load
         if (active) setUser(null)
       } finally {
         if (active) setLoading(false)
@@ -51,8 +54,10 @@ export default function AuthProvider({ children }) {
     } catch {
       // Even if the request fails, end the session in this browser.
     } finally {
+      clearLastSearch() // the next person on this browser shouldn't see where you were searching
       setUser(null)
     }
+
   }, [])
 
   const updateProfile = useCallback(async (changes) => {

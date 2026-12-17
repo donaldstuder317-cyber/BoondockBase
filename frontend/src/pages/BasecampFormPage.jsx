@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import api from '../api/client'
 import ConfirmDeleteModal from '../components/ConfirmDeleteModal'
 import LandDisclaimer from '../components/LandDisclaimer'
@@ -38,6 +38,8 @@ function BasecampForm({ basecamp }) {
   const isEdit = Boolean(basecamp)
   const { user, refreshUser } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+
 
   // Captured once: what the form started with, used to work out what the user changed.
   const [initial] = useState(() =>
@@ -50,8 +52,8 @@ function BasecampForm({ basecamp }) {
           notes: basecamp.notes,
         }
       : {
-          name: '',
-          location_query: '',
+          name: location.state?.prefill?.name ?? '',
+          location_query: location.state?.prefill?.location_query ?? '',
           vehicle_clearance: user.default_vehicle_clearance, // pre-selected from the profile
           cell_signal: 0,
           notes: '',
@@ -69,10 +71,11 @@ function BasecampForm({ basecamp }) {
   // The location lookup runs when the field is left or Enter is pressed (never per keystroke):
   // Nominatim's usage policy forbids search-as-you-type, and the server caches repeat lookups.
   // In edit mode the saved point is already "verified", so nothing is fetched until it changes.
+  
   const query = form.location_query.trim()
   const [lookupQuery, setLookupQuery] = useState(initial.location_query)
   const [lookup, setLookup] = useState(() => ({
-    query: initial.location_query,
+    query: isEdit ? initial.location_query : '',
     result: isEdit
       ? {
           latitude: Number(basecamp.latitude),

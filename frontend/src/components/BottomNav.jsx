@@ -10,7 +10,7 @@ const ITEMS = [
     Icon: Tent,
     isActive: (path) => path.startsWith('/basecamps') && !LOADOUT_PATH.test(path),
   },
-  { label: 'Scout', Icon: Binoculars, soon: 'Coming in Phase 6' },
+  { to: '/scout', label: 'Scout', Icon: Binoculars, isActive: (path) => path.startsWith('/scout') },
   {
     to: '/gear',
     label: 'Gear',
