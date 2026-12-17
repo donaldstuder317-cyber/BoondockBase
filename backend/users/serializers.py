@@ -1,3 +1,5 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.validators import UnicodeUsernameValidator
@@ -37,9 +39,11 @@ class UserSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
+    @extend_schema_field(OpenApiTypes.INT)
     def get_basecamp_count(self, obj):
         return obj.basecamps.count()
 
+    @extend_schema_field(OpenApiTypes.INT)
     def get_gear_item_count(self, obj):
         # Imported here: loadouts imports basecamps, which imports users, so a top-level import would loop.
         from loadouts.models import LoadoutItem

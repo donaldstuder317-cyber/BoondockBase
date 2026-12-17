@@ -1,3 +1,4 @@
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import generics
@@ -25,6 +26,9 @@ class WriteThrottleMixin:
         return [ScopedRateThrottle()]
 
 
+@extend_schema_view(
+    get=extend_schema(parameters=[OpenApiParameter("category", str, enum=["water_food", "power", "recovery", "shelter"])]),
+)
 class BasecampItemListCreateView(WriteThrottleMixin, generics.ListCreateAPIView):
     """GET/POST /api/basecamps/<basecamp_id>/items/"""
 
@@ -38,6 +42,9 @@ class BasecampItemListCreateView(WriteThrottleMixin, generics.ListCreateAPIView)
         )
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # schema generation has no real user
+            return LoadoutItem.objects.none()
+
         queryset = self.get_basecamp().items.all()
         filters = ItemFilterSerializer(data=self.request.query_params)
         filters.is_valid(raise_exception=True)
@@ -67,4 +74,6 @@ class LoadoutItemDetailView(WriteThrottleMixin, generics.RetrieveUpdateDestroyAP
     permission_classes = [IsAuthenticated, IsItemOwner]
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # schema generation has no real user
+            return LoadoutItem.objects.none()
         return LoadoutItem.objects.filter(basecamp__user=self.request.user).select_related("basecamp")

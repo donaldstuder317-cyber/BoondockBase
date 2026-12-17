@@ -1,3 +1,5 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -87,10 +89,12 @@ class BasecampSerializer(serializers.ModelSerializer):
             "notes": {"max_length": NOTES_MAX_LENGTH},
         }
 
+    @extend_schema_field(OpenApiTypes.INT)
     def get_gear_packed_count(self, obj):
         packed = getattr(obj, "gear_packed", None)  # present when loaded through the annotated queryset
         return packed if packed is not None else obj.items.filter(is_packed=True).count()
 
+    @extend_schema_field(OpenApiTypes.INT)
     def get_gear_total_count(self, obj):
         total = getattr(obj, "gear_total", None)
         return total if total is not None else obj.items.count()
