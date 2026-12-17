@@ -63,7 +63,7 @@ jobs:
       - name: API docs are up to date
         run: |
           python manage.py spectacular --validate --file ../docs/openapi.yaml
-          git diff --exit-code docs/openapi.yaml
+          git diff --exit-code -- ../docs/openapi.yaml
         working-directory: backend
 
   frontend:
