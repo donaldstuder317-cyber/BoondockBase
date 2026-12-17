@@ -7,11 +7,12 @@ import BasecampDetailPage from './pages/BasecampDetailPage'
 import BasecampFormPage from './pages/BasecampFormPage'
 import BasecampsPage from './pages/BasecampsPage'
 import LoginPage from './pages/LoginPage'
-import MapTestPage from './pages/MapTestPage'
 import ProfilePage from './pages/ProfilePage'
 import RegisterPage from './pages/RegisterPage'
 import GearLoadoutPage from './pages/GearLoadoutPage'
 import GearPage from './pages/GearPage'
+import ScoutPage from './pages/ScoutPage'
+
 
 
 export default function App() {
@@ -32,13 +33,13 @@ export default function App() {
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/basecamps/:id/loadout" element={<GearLoadoutPage />} />
               <Route path="/gear" element={<GearPage />} />
+              <Route path="/scout" element={<ScoutPage />} />
 
             </Route>
             {/* Form pages: full screen with a back arrow, no bottom bar (as in the mockup) */}
             <Route path="/basecamps/new" element={<BasecampFormPage />} />
             <Route path="/basecamps/:id/edit" element={<BasecampFormPage />} />
           </Route>
-          <Route path="/map-test" element={<MapTestPage />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>
