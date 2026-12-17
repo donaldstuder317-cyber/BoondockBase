@@ -1,3 +1,5 @@
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -14,9 +16,12 @@ from .services import (
     resolve_location,
 )
 
+LAT = OpenApiParameter("lat", OpenApiTypes.FLOAT, OpenApiParameter.QUERY, description="Latitude, -90 to 90")
+LON = OpenApiParameter("lon", OpenApiTypes.FLOAT, OpenApiParameter.QUERY, description="Longitude, -180 to 180")
+Q = OpenApiParameter("q", OpenApiTypes.STR, OpenApiParameter.QUERY, description="Town, ZIP, place or 'lat, lon' (max 200 characters)")
 
 
-
+@extend_schema_view(get=extend_schema(summary="Land status of a point (USGS PAD-US)", parameters=[LAT, LON], responses={200: OpenApiTypes.OBJECT}))
 class LandCheckView(APIView):
     """GET /api/scout/land-check/?lat=&lon=  ->  {"status": ..., "unit_name": ...}"""
 
@@ -30,6 +35,7 @@ class LandCheckView(APIView):
         return Response(check_land_status(lat, lon))
 
 
+@extend_schema_view(get=extend_schema(summary="Geocode a place and verify it (coordinates, elevation, land status)", parameters=[Q], responses={200: OpenApiTypes.OBJECT}))
 class LocateView(APIView):
     """GET /api/scout/locate/?q=86001  ->  coordinates, elevation and land status in one call."""
 
@@ -48,6 +54,8 @@ class LocateView(APIView):
                 {"detail": "Location lookup is unavailable right now — try again"}, status=503
             )
 
+
+@extend_schema_view(get=extend_schema(summary="Current weather, 7-day forecast and advisory (Open-Meteo)", parameters=[LAT, LON], responses={200: OpenApiTypes.OBJECT}))
 class ConditionsView(APIView):
     """GET /api/scout/conditions/?lat=&lon=  ->  current conditions, 7-day forecast, advisory."""
 
@@ -65,6 +73,8 @@ class ConditionsView(APIView):
                 {"detail": "Weather temporarily unavailable — refresh to retry"}, status=503
             )
 
+
+@extend_schema_view(get=extend_schema(summary="Nearby dispersed campsites with land status (OpenStreetMap Overpass)", parameters=[Q], responses={200: OpenApiTypes.OBJECT}))
 class DiscoverView(APIView):
     """GET /api/scout/discover/?q=Flagstaff, AZ  ->  nearby dispersed campsites with land status."""
 
@@ -85,6 +95,7 @@ class DiscoverView(APIView):
             return Response({"detail": "Map service busy — try again in a moment"}, status=503)
 
 
+@extend_schema_view(get=extend_schema(summary="Land status and elevation of a tapped point", parameters=[LAT, LON], responses={200: OpenApiTypes.OBJECT}))
 class InspectView(APIView):
     """GET /api/scout/inspect/?lat=&lon=  ->  land status and elevation of one tapped point."""
 

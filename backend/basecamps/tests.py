@@ -484,3 +484,31 @@ class BasecampOsmTests(APITestCase):
         self.assertEqual(res.status_code, 409)
         self.assertEqual(str(res.data["existing_id"]), str(winner.pk))
         self.assertEqual(Basecamp.objects.filter(user=self.user).count(), 1)
+
+
+class BasecampCsrfTests(APITestCase):
+    """Unsafe basecamp requests must carry a CSRF token (review finding: only loadouts were covered)."""
+
+    def setUp(self):
+        from django.conf import settings
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        cache.clear()
+        user = User.objects.create_user(username="csrfcamper", email="c@example.com", password=PASSWORD)
+        self.camp = Basecamp.objects.create(
+            user=user, name="Spot", location_query="86001", latitude=35.1, longitude=-111.6,
+            elevation_ft=6000, land_status="public_blm",
+        )
+        self.csrf_client = APIClient(enforce_csrf_checks=True)
+        self.csrf_client.cookies[settings.AUTH_COOKIE_ACCESS] = str(AccessToken.for_user(user))
+
+    def test_unsafe_methods_without_a_csrf_token_are_rejected(self):
+        c = self.csrf_client
+        self.assertEqual(c.post(LIST_URL, {"name": "New", "location_query": "86001"}, format="json").status_code, 403)
+        self.assertEqual(c.patch(detail_url(self.camp.pk), {"name": "X"}, format="json").status_code, 403)
+        self.assertEqual(c.post(detail_url(self.camp.pk) + "reverify/").status_code, 403)
+        self.assertEqual(c.delete(detail_url(self.camp.pk)).status_code, 403)
+        self.assertTrue(Basecamp.objects.filter(pk=self.camp.pk, name="Spot").exists())
+
+    def test_safe_methods_do_not_need_a_csrf_token(self):
+        self.assertEqual(self.csrf_client.get(LIST_URL).status_code, 200)

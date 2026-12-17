@@ -61,17 +61,20 @@ def _key(prefix, lat, lon, places=4):
     # same rounded values, otherwise the first caller's exact point decides the answer for the cell.
     return f"{prefix}:{lat:.{places}f}:{lon:.{places}f}"
 
-
 def _get_json(url, params, headers=None):
-    """GET with a timeout and no redirects. Raises requests/ValueError on any problem."""
+    """GET with a timeout, no redirects and a hard cap on the body. Raises requests/ValueError on any problem."""
     response = requests.get(
-        url, params=params, headers=headers, timeout=TIMEOUT, allow_redirects=False
+        url, params=params, headers=headers, timeout=TIMEOUT, allow_redirects=False, stream=True
     )
-    response.raise_for_status()  # a 3xx body is never valid JSON, so it fails below as ValueError
-    declared = response.headers.get("Content-Length")
-    if isinstance(declared, str) and declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
-        raise ValueError("response too large")
-    return response.json()
+    try:
+        response.raise_for_status()  # a 3xx body is never valid JSON, so it fails below as ValueError
+        declared = response.headers.get("Content-Length")
+        if isinstance(declared, str) and declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+            raise ValueError("response too large")
+        return json.loads(_read_capped(response), parse_constant=_reject_constant)
+    finally:
+        response.close()
+
 
 
 def parse_coordinates(text):
@@ -357,6 +360,7 @@ def get_conditions(lat, lon):
 # ---------------------------------------------------------------------------------------------
 # Scout: discover nearby dispersed camp sites (OpenStreetMap Overpass)
 # ---------------------------------------------------------------------------------------------
+OVERPASS_TOTAL_BUDGET_S = 25  # stop trying further endpoints once this much time has been spent
 OVERPASS_TIMEOUT = (3.05, 15)  # connect, read. Overpass is slow when busy, but never wait forever.
 OVERPASS_TTL = 60 * 60 * 12  # 12 hours
 OVERPASS_STALE_TTL = 60 * 60 * 24 * 7  # a last-known-good copy, served ONLY if every endpoint fails
@@ -568,12 +572,16 @@ def discover_sites(lat, lon):
         return filled, False  # another request fetched this same cell while we waited
     if got_slot:
         query = _overpass_query(lat, lon)
+        started = time.monotonic()
         for url in settings.OVERPASS_URLS:
+            if time.monotonic() - started > OVERPASS_TOTAL_BUDGET_S:
+                break  # a slow endpoint already used the budget: fall back to the stale copy or the error
             try:
                 sites = _parse_sites(_fetch_overpass(url, query))
                 break
             except (requests.RequestException, ValueError) as exc:
                 logger.warning("Overpass endpoint failed (%s)", type(exc).__name__)
+
 
     if sites is None:
         stale = cache.get(f"{key}:stale")

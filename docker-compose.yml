@@ -2,8 +2,10 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
-    env_file:
-      - .env
+    environment:  # only the database settings: the app's secrets stay out of this container
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
@@ -17,8 +19,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    ports:
-      - "6379:6379"
+    expose:  # reachable by other containers only, not published on the host
+      - "6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -32,8 +34,8 @@ services:
       - .env
     volumes:
       - ./backend:/app
-    ports:
-      - "8000:8000"
+    expose:  # only Nginx may reach the API: publishing 8000 would bypass it (and the client-IP trust model)
+      - "8000"
     depends_on:
       db:
         condition: service_healthy
@@ -41,15 +43,14 @@ services:
         condition: service_healthy
     command: gunicorn boondock_proj.wsgi:application --bind 0.0.0.0:8000 --workers 3 --threads 4 --reload
 
-
   frontend:
     build: ./frontend
     restart: unless-stopped
     volumes:
       - ./frontend:/app
       - /app/node_modules
-    ports:
-      - "5173:5173"
+    expose:
+      - "5173"
     command: npm run dev -- --host 0.0.0.0 --port 5173
 
   nginx:

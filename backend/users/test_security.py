@@ -264,3 +264,43 @@ class SessionHardeningTests(SecurityBase):
         )
         for name in (ACCESS, REFRESH):
             self.assertTrue(res.cookies[name]["secure"])
+
+
+class RefreshHardeningTests(SecurityBase):
+    """Refresh edge cases and its rate limit (review finding: these paths had no tests)."""
+
+    def refresh_with(self, token):
+        client = self.csrf_client()
+        client.cookies[REFRESH] = token
+        return client.post(REFRESH_URL)
+
+    def test_refresh_is_throttled(self):
+        client = self.csrf_client()
+        codes = [client.post(REFRESH_URL).status_code for _ in range(31)]
+        self.assertEqual(codes[:30], [401] * 30)
+        self.assertEqual(codes[30], 429)
+
+    def test_a_tampered_refresh_token_is_rejected_and_cookies_are_cleared(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        token = str(RefreshToken.for_user(self.user))
+        res = self.refresh_with(token[:-3] + ("AAA" if not token.endswith("AAA") else "BBB"))
+        self.assertEqual(res.status_code, 401)
+        self.assertEqual(res.cookies[REFRESH].value, "")
+
+    def test_an_expired_refresh_token_is_rejected(self):
+        from datetime import timedelta
+
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        token = RefreshToken.for_user(self.user)
+        token.set_exp(lifetime=-timedelta(minutes=5))
+        self.assertEqual(self.refresh_with(str(token)).status_code, 401)
+
+    def test_a_deactivated_users_refresh_token_is_rejected(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        token = str(RefreshToken.for_user(self.user))
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(self.refresh_with(token).status_code, 401)

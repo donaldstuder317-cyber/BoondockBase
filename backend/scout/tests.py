@@ -23,14 +23,18 @@ NOMINATIM_HIT = [
 ]
 
 
-def fake_response(payload, status=200):
+def fake_response(payload, status=200, body=None):
+    """A streamed reply. `body` (bytes, or a list of byte chunks) overrides the JSON payload."""
     response = mock.Mock()
-    response.json.return_value = payload
+    response.headers = {"Content-Type": "application/json"}
+    raw = body if body is not None else json.dumps(payload).encode()
+    response.iter_content.return_value = [raw] if isinstance(raw, bytes) else raw
     if status >= 400:
         response.raise_for_status.side_effect = requests.HTTPError(f"{status} error")
     else:
         response.raise_for_status.return_value = None
     return response
+
 
 
 def feature(manager, designation="ND", access="OA", unit="Test Unit"):
@@ -75,8 +79,7 @@ class LandStatusTests(SimpleTestCase):
         self.assertEqual(get.call_count, 1)
 
     def test_failures_degrade_to_unavailable_and_are_never_cached(self):
-        bad_json = fake_response({})
-        bad_json.json.side_effect = ValueError("not json")
+        bad_json = fake_response({}, body=b"not json")
         scenarios = {
             "timeout": {"side_effect": requests.Timeout()},
             "connection error": {"side_effect": requests.ConnectionError()},
@@ -134,8 +137,7 @@ class GeocodeTests(SimpleTestCase):
             services.geocode("zzzzqqqq nowhereville")
 
     def test_upstream_failures_raise_external_service_error(self):
-        bad_json = fake_response({})
-        bad_json.json.side_effect = ValueError("not json")
+        bad_json = fake_response({}, body=b"not json")
         scenarios = {
             "timeout": {"side_effect": requests.Timeout()},
             "http 500": {"return_value": fake_response([], status=500)},
@@ -379,8 +381,7 @@ class ConditionsServiceTests(SimpleTestCase):
         self.assertEqual(get.call_count, 1)
 
     def test_failures_raise_and_are_never_cached(self):
-        bad_json = fake_response({})
-        bad_json.json.side_effect = ValueError("not json")
+        bad_json = fake_response({}, body=b"not json")
         null_low = forecast_payload()
         null_low["daily"]["temperature_2m_min"][2] = None
         no_days = forecast_payload()
@@ -726,7 +727,14 @@ class OverpassSettingsTests(SimpleTestCase):
         import importlib
         import os
 
-        env = {"OVERPASS_URLS": urls, "DEBUG": "true" if debug else "false", "DJANGO_SECRET_KEY": "x"}
+        env = {
+            "OVERPASS_URLS": urls,
+            "DEBUG": "true" if debug else "false",
+            "DJANGO_SECRET_KEY": "k" * 60,
+            "ALLOWED_HOSTS": "example.com",
+            "FRONTEND_ORIGINS": "https://example.com",
+        }
+
         with mock.patch.dict(os.environ, env):
             from boondock_proj import settings as project_settings
 
@@ -760,7 +768,7 @@ class BatchElevationTests(SimpleTestCase):
 
     def setUp(self):
         cache.clear()
-
+    
     @mock.patch("scout.services.requests.get")
     def test_many_points_use_one_request_and_are_cached_per_point(self, get):
         get.return_value = fake_response({"elevation": [2105.0, 335.0]})
@@ -972,4 +980,72 @@ class InspectEndpointTests(APITestCase):
         self.assertEqual(res.data["land_status"], "public_usfs")
         inspect.assert_called_once_with(35.0, -111.55)
 
+
+class StreamedBodyTests(SimpleTestCase):
+    """Every outside call reads its body in capped chunks and rejects JSON that isn't JSON."""
+
+    def setUp(self):
+        cache.clear()
+
+    def oversized(self):
+        return fake_response({}, body=[b"x" * 600_000, b"x" * 600_000])  # no Content-Length header
+
+    def test_every_outside_call_is_streamed_and_closed(self):
+        response = fake_response({"elevation": [2105.0]})
+        with mock.patch("scout.services.requests.get", return_value=response) as get:
+            services.get_elevation_ft(35.1983, -111.6513)
+        self.assertIs(get.call_args.kwargs["stream"], True)
+        response.close.assert_called()
+
+    def test_an_oversized_body_is_refused_by_every_caller(self):
+        with mock.patch("scout.services.requests.get", return_value=self.oversized()):
+            self.assertEqual(services.check_land_status(35.0, -111.55)["status"], "unavailable")
+            self.assertIsNone(services.get_elevation_ft(35.0, -111.55))
+            with self.assertRaises(services.ExternalServiceError):
+                services.get_conditions(35.0, -111.55)
+        cache.clear()
+        with mock.patch("scout.services.requests.get", return_value=self.oversized()):
+            with self.assertRaises(services.ExternalServiceError):
+                services.geocode("86001")
+
+    def test_infinity_and_nan_literals_are_rejected(self):
+        for literal in (b'{"elevation": [Infinity]}', b'{"elevation": [NaN]}'):
+            with self.subTest(literal=literal), mock.patch(
+                "scout.services.requests.get", return_value=fake_response({}, body=literal)
+            ):
+                cache.clear()
+                self.assertIsNone(services.get_elevation_ft(35.0, -111.55))
+
+    def test_a_declared_oversize_is_refused_before_reading(self):
+        response = fake_response({"elevation": [1.0]})
+        response.headers = {"Content-Type": "application/json", "Content-Length": "5000000"}
+        with mock.patch("scout.services.requests.get", return_value=response):
+            self.assertIsNone(services.get_elevation_ft(35.0, -111.55))
+        response.iter_content.assert_not_called()
+
+
+@override_settings(OVERPASS_URLS=OVERPASS_URLS)
+class OverpassBudgetTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_no_endpoint_is_tried_once_the_budget_is_spent(self):
+        with mock.patch.object(services, "OVERPASS_TOTAL_BUDGET_S", -1), mock.patch(
+            "scout.services.requests.post"
+        ) as post:
+            with self.assertRaises(services.ExternalServiceError):
+                services.discover_sites(35.2, -111.65)
+        post.assert_not_called()
+
+    def test_a_slow_first_endpoint_stops_the_search_for_more(self):
+        def slow_failure(*args, **kwargs):
+            time.sleep(0.05)
+            raise requests.Timeout()
+
+        with mock.patch.object(services, "OVERPASS_TOTAL_BUDGET_S", 0.01), mock.patch(
+            "scout.services.requests.post", side_effect=slow_failure
+        ) as post:
+            with self.assertRaises(services.ExternalServiceError):
+                services.discover_sites(35.2, -111.65)
+        self.assertEqual(post.call_count, 1)  # the second endpoint was skipped
 

@@ -1,3 +1,4 @@
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.utils.decorators import method_decorator
@@ -27,6 +28,8 @@ User = get_user_model()
 
 @method_decorator(never_cache, name="dispatch")  # a cached response would skip Set-Cookie
 @method_decorator(ensure_csrf_cookie, name="dispatch")
+@extend_schema_view(get=extend_schema(summary="Set the CSRF cookie", auth=[],
+                                      responses={200: OpenApiResponse(description="csrftoken cookie set")}))
 class CsrfView(APIView):
     """GET sets the csrftoken cookie so the frontend can send X-CSRFToken on unsafe requests."""
 
@@ -36,7 +39,9 @@ class CsrfView(APIView):
     def get(self, request):
         return Response({"detail": "CSRF cookie set"})
 
-
+@extend_schema_view(post=extend_schema(summary="Create an account and sign in", auth=[],
+    request=RegisterSerializer,
+    responses={201: UserSerializer, 400: OpenApiResponse(description="Validation error")}))
 class RegisterView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -52,6 +57,10 @@ class RegisterView(APIView):
         return set_auth_cookies(response, user)
 
 
+@extend_schema_view(post=extend_schema(summary="Sign in with email or username", auth=[],
+    request=LoginSerializer,
+    responses={200: UserSerializer, 401: OpenApiResponse(description="Invalid email or password"),
+    429: OpenApiResponse(description="Too many attempts")}))
 class LoginView(APIView):
     """Sign in with email OR username. Tokens are returned only as HttpOnly cookies."""
 
@@ -89,6 +98,9 @@ class LoginView(APIView):
         return set_auth_cookies(response, user)
 
 
+
+@extend_schema_view(post=extend_schema(summary="Rotate the session cookies", auth=[], request=None,
+    responses={200: UserSerializer, 401: OpenApiResponse(description="Session expired")}))
 class RefreshView(APIView):
     """Rotate the session: blacklist the old refresh token and issue a brand-new pair."""
 
@@ -117,6 +129,8 @@ class RefreshView(APIView):
         return set_auth_cookies(response, user)
 
 
+@extend_schema_view(post=extend_schema(summary="Sign out (blacklists the refresh token)", auth=[], request=None,
+    responses={204: OpenApiResponse(description="Signed out")}))
 class LogoutView(APIView):
     """Blacklist the refresh token server-side and clear both cookies. Always ends with 204."""
 
@@ -135,6 +149,10 @@ class LogoutView(APIView):
         return clear_auth_cookies(response)
 
 
+@extend_schema_view(
+    get=extend_schema(summary="My profile", responses=UserSerializer),
+    patch=extend_schema(summary="Update my profile", request=ProfileUpdateSerializer, responses=UserSerializer),
+)
 class ProfileView(APIView):
     """The authenticated user's own profile. There is no id in the URL, so no one else's is reachable."""
 

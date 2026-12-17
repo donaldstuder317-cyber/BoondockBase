@@ -17,6 +17,12 @@ export function setAuthFailureHandler(handler) {
 // These endpoints handle their own 401s, so they must never trigger a refresh.
 const NO_REFRESH_PATHS = ['/auth/login/', '/auth/register/', '/auth/refresh/', '/auth/logout/', '/auth/csrf/']
 
+// Run `task` while holding a lock shared by every tab of this site (falls back to no lock if unsupported).
+const withRefreshLock = (task) =>
+  typeof navigator !== 'undefined' && navigator.locks
+    ? navigator.locks.request('boondock-refresh', task)
+    : task()
+
 let refreshPromise = null // shared so simultaneous 401s trigger ONE refresh, not several
 
 api.interceptors.response.use(
@@ -32,7 +38,9 @@ api.interceptors.response.use(
 
     original._retried = true
     try {
-      refreshPromise ??= api.post('/auth/refresh/').finally(() => {
+      // The Web Lock makes other open tabs take turns: a refresh token is single-use, so two tabs
+      // refreshing at once would make the loser fail and sign the user out of both.
+      refreshPromise ??= withRefreshLock(() => api.post('/auth/refresh/')).finally(() => {
         refreshPromise = null
       })
       await refreshPromise
