@@ -1,0 +1,1008 @@
+openapi: 3.0.3
+info:
+  title: BoondockBase API
+  version: 1.0.0
+  description: 'Off-grid camping: basecamps, gear loadouts and Scout (land status,
+    weather, discovery). Authentication is an HttpOnly JWT cookie; unsafe requests
+    also need an X-CSRFToken header.'
+paths:
+  /api/auth/csrf/:
+    get:
+      operationId: auth_csrf_retrieve
+      description: GET sets the csrftoken cookie so the frontend can send X-CSRFToken
+        on unsafe requests.
+      summary: Set the CSRF cookie
+      tags:
+      - auth
+      responses:
+        '200':
+          description: csrftoken cookie set
+  /api/auth/login/:
+    post:
+      operationId: auth_login_create
+      description: Sign in with email OR username. Tokens are returned only as HttpOnly
+        cookies.
+      summary: Sign in with email or username
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Login'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Login'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+        '401':
+          description: Invalid email or password
+        '429':
+          description: Too many attempts
+  /api/auth/logout/:
+    post:
+      operationId: auth_logout_create
+      description: Blacklist the refresh token server-side and clear both cookies.
+        Always ends with 204.
+      summary: Sign out (blacklists the refresh token)
+      tags:
+      - auth
+      responses:
+        '204':
+          description: Signed out
+  /api/auth/profile/:
+    get:
+      operationId: auth_profile_retrieve
+      description: The authenticated user's own profile. There is no id in the URL,
+        so no one else's is reachable.
+      summary: My profile
+      tags:
+      - auth
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+    patch:
+      operationId: auth_profile_partial_update
+      description: The authenticated user's own profile. There is no id in the URL,
+        so no one else's is reachable.
+      summary: Update my profile
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdate'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+  /api/auth/refresh/:
+    post:
+      operationId: auth_refresh_create
+      description: 'Rotate the session: blacklist the old refresh token and issue
+        a brand-new pair.'
+      summary: Rotate the session cookies
+      tags:
+      - auth
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+        '401':
+          description: Session expired
+  /api/auth/register/:
+    post:
+      operationId: auth_register_create
+      summary: Create an account and sign in
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Register'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Register'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Register'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+        '400':
+          description: Validation error
+  /api/basecamps/:
+    get:
+      operationId: basecamps_list
+      description: Full CRUD on the logged-in user's own basecamps. Other users' rows
+        simply don't exist (404).
+      parameters:
+      - in: query
+        name: land_status
+        schema:
+          type: string
+        description: public (BLM or USFS), or an exact status
+      - in: query
+        name: min_signal
+        schema:
+          type: integer
+        description: Minimum cell signal, 0 to 4
+      - in: query
+        name: vehicle_clearance
+        schema:
+          type: string
+        description: tent, awd, 4x4 or camper_van
+      tags:
+      - basecamps
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Basecamp'
+          description: ''
+    post:
+      operationId: basecamps_create
+      description: Full CRUD on the logged-in user's own basecamps. Other users' rows
+        simply don't exist (404).
+      tags:
+      - basecamps
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Basecamp'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Basecamp'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Basecamp'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Basecamp'
+          description: ''
+  /api/basecamps/{basecamp_id}/items/:
+    get:
+      operationId: basecamps_items_list
+      description: GET/POST /api/basecamps/<basecamp_id>/items/
+      parameters:
+      - in: path
+        name: basecamp_id
+        schema:
+          type: integer
+        required: true
+      - in: query
+        name: category
+        schema:
+          type: string
+          enum:
+          - power
+          - recovery
+          - shelter
+          - water_food
+      tags:
+      - basecamps
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LoadoutItem'
+          description: ''
+    post:
+      operationId: basecamps_items_create
+      description: GET/POST /api/basecamps/<basecamp_id>/items/
+      parameters:
+      - in: path
+        name: basecamp_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - basecamps
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoadoutItem'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoadoutItem'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoadoutItem'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoadoutItem'
+          description: ''
+  /api/basecamps/{id}/:
+    get:
+      operationId: basecamps_retrieve
+      description: Full CRUD on the logged-in user's own basecamps. Other users' rows
+        simply don't exist (404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this basecamp.
+        required: true
+      tags:
+      - basecamps
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Basecamp'
+          description: ''
+    put:
+      operationId: basecamps_update
+      description: Full CRUD on the logged-in user's own basecamps. Other users' rows
+        simply don't exist (404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this basecamp.
+        required: true
+      tags:
+      - basecamps
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Basecamp'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Basecamp'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Basecamp'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Basecamp'
+          description: ''
+    patch:
+      operationId: basecamps_partial_update
+      description: Full CRUD on the logged-in user's own basecamps. Other users' rows
+        simply don't exist (404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this basecamp.
+        required: true
+      tags:
+      - basecamps
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedBasecamp'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedBasecamp'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedBasecamp'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Basecamp'
+          description: ''
+    delete:
+      operationId: basecamps_destroy
+      description: Full CRUD on the logged-in user's own basecamps. Other users' rows
+        simply don't exist (404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this basecamp.
+        required: true
+      tags:
+      - basecamps
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/basecamps/{id}/reverify/:
+    post:
+      operationId: basecamps_reverify_create
+      description: Re-run the elevation and land-status lookups, e.g. after a stored
+        "unavailable".
+      summary: Re-run the elevation and land-status lookups
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this basecamp.
+        required: true
+      tags:
+      - basecamps
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Basecamp'
+          description: ''
+  /api/items/{id}/:
+    get:
+      operationId: items_retrieve
+      description: GET/PUT/PATCH/DELETE /api/items/<id>/
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - items
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoadoutItem'
+          description: ''
+    put:
+      operationId: items_update
+      description: GET/PUT/PATCH/DELETE /api/items/<id>/
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - items
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoadoutItem'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoadoutItem'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoadoutItem'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoadoutItem'
+          description: ''
+    patch:
+      operationId: items_partial_update
+      description: GET/PUT/PATCH/DELETE /api/items/<id>/
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - items
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedLoadoutItem'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedLoadoutItem'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedLoadoutItem'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoadoutItem'
+          description: ''
+    delete:
+      operationId: items_destroy
+      description: GET/PUT/PATCH/DELETE /api/items/<id>/
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - items
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/scout/conditions/:
+    get:
+      operationId: scout_conditions_retrieve
+      description: GET /api/scout/conditions/?lat=&lon=  ->  current conditions, 7-day
+        forecast, advisory.
+      summary: Current weather, 7-day forecast and advisory (Open-Meteo)
+      parameters:
+      - in: query
+        name: lat
+        schema:
+          type: number
+          format: float
+        description: Latitude, -90 to 90
+      - in: query
+        name: lon
+        schema:
+          type: number
+          format: float
+        description: Longitude, -180 to 180
+      tags:
+      - scout
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/scout/discover/:
+    get:
+      operationId: scout_discover_retrieve
+      description: GET /api/scout/discover/?q=Flagstaff, AZ  ->  nearby dispersed
+        campsites with land status.
+      summary: Nearby dispersed campsites with land status (OpenStreetMap Overpass)
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: Town, ZIP, place or 'lat, lon' (max 200 characters)
+      tags:
+      - scout
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/scout/inspect/:
+    get:
+      operationId: scout_inspect_retrieve
+      description: GET /api/scout/inspect/?lat=&lon=  ->  land status and elevation
+        of one tapped point.
+      summary: Land status and elevation of a tapped point
+      parameters:
+      - in: query
+        name: lat
+        schema:
+          type: number
+          format: float
+        description: Latitude, -90 to 90
+      - in: query
+        name: lon
+        schema:
+          type: number
+          format: float
+        description: Longitude, -180 to 180
+      tags:
+      - scout
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/scout/land-check/:
+    get:
+      operationId: scout_land_check_retrieve
+      description: 'GET /api/scout/land-check/?lat=&lon=  ->  {"status": ..., "unit_name":
+        ...}'
+      summary: Land status of a point (USGS PAD-US)
+      parameters:
+      - in: query
+        name: lat
+        schema:
+          type: number
+          format: float
+        description: Latitude, -90 to 90
+      - in: query
+        name: lon
+        schema:
+          type: number
+          format: float
+        description: Longitude, -180 to 180
+      tags:
+      - scout
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/scout/locate/:
+    get:
+      operationId: scout_locate_retrieve
+      description: GET /api/scout/locate/?q=86001  ->  coordinates, elevation and
+        land status in one call.
+      summary: Geocode a place and verify it (coordinates, elevation, land status)
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: Town, ZIP, place or 'lat, lon' (max 200 characters)
+      tags:
+      - scout
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+components:
+  schemas:
+    Basecamp:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        location_query:
+          type: string
+          maxLength: 200
+        latitude:
+          type: number
+          format: double
+          maximum: 90
+          minimum: -90
+        longitude:
+          type: number
+          format: double
+          maximum: 180
+          minimum: -180
+        elevation_ft:
+          type: integer
+          readOnly: true
+          nullable: true
+        land_status:
+          allOf:
+          - $ref: '#/components/schemas/LandStatusEnum'
+          readOnly: true
+        vehicle_clearance:
+          $ref: '#/components/schemas/VehicleClearanceEnum'
+        cell_signal:
+          type: integer
+          maximum: 4
+          minimum: 0
+        notes:
+          type: string
+          maxLength: 2000
+        osm_id:
+          oneOf:
+          - type: string
+            maxLength: 40
+            pattern: ^(node|way)/[0-9]{1,15}$
+          - type: string
+            maxLength: 0
+        gear_packed_count:
+          type: integer
+          readOnly: true
+        gear_total_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - elevation_ft
+      - gear_packed_count
+      - gear_total_count
+      - id
+      - land_status
+      - location_query
+      - name
+      - updated_at
+    CategoryEnum:
+      enum:
+      - water_food
+      - power
+      - recovery
+      - shelter
+      type: string
+      description: |-
+        * `water_food` - Water & Food
+        * `power` - Power
+        * `recovery` - Recovery
+        * `shelter` - Shelter
+    DefaultVehicleClearanceEnum:
+      enum:
+      - tent
+      - awd
+      - 4x4
+      - camper_van
+      type: string
+      description: |-
+        * `tent` - Tent
+        * `awd` - AWD
+        * `4x4` - 4x4
+        * `camper_van` - Camper Van
+    LandStatusEnum:
+      enum:
+      - public_blm
+      - public_usfs
+      - restricted
+      - unverified
+      - unavailable
+      type: string
+      description: |-
+        * `public_blm` - Public land · BLM
+        * `public_usfs` - Public land · USFS
+        * `restricted` - Restricted · Permit
+        * `unverified` - Unverified / likely private
+        * `unavailable` - Land status unavailable
+    LoadoutItem:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        basecamp:
+          type: integer
+          readOnly: true
+        item_name:
+          type: string
+          maxLength: 100
+        quantity:
+          type: integer
+          maximum: 99
+          minimum: 1
+          default: 1
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        is_packed:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - basecamp
+      - category
+      - created_at
+      - id
+      - item_name
+      - updated_at
+    Login:
+      type: object
+      properties:
+        identifier:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 1024
+      required:
+      - identifier
+      - password
+    PatchedBasecamp:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        location_query:
+          type: string
+          maxLength: 200
+        latitude:
+          type: number
+          format: double
+          maximum: 90
+          minimum: -90
+        longitude:
+          type: number
+          format: double
+          maximum: 180
+          minimum: -180
+        elevation_ft:
+          type: integer
+          readOnly: true
+          nullable: true
+        land_status:
+          allOf:
+          - $ref: '#/components/schemas/LandStatusEnum'
+          readOnly: true
+        vehicle_clearance:
+          $ref: '#/components/schemas/VehicleClearanceEnum'
+        cell_signal:
+          type: integer
+          maximum: 4
+          minimum: 0
+        notes:
+          type: string
+          maxLength: 2000
+        osm_id:
+          oneOf:
+          - type: string
+            maxLength: 40
+            pattern: ^(node|way)/[0-9]{1,15}$
+          - type: string
+            maxLength: 0
+        gear_packed_count:
+          type: integer
+          readOnly: true
+        gear_total_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    PatchedLoadoutItem:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        basecamp:
+          type: integer
+          readOnly: true
+        item_name:
+          type: string
+          maxLength: 100
+        quantity:
+          type: integer
+          maximum: 99
+          minimum: 1
+          default: 1
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        is_packed:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    PatchedProfileUpdate:
+      type: object
+      description: |-
+        Only these fields are writable. Anything else in the payload is silently ignored.
+
+        Changing username or email (both are login identifiers) requires the current password, so a
+        stolen session cookie alone can't be turned into a permanent identity change.
+      properties:
+        display_name:
+          type: string
+          maxLength: 60
+        username:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        default_vehicle_clearance:
+          $ref: '#/components/schemas/DefaultVehicleClearanceEnum'
+        current_password:
+          type: string
+          writeOnly: true
+          maxLength: 1024
+    Register:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 1024
+        password_confirm:
+          type: string
+          writeOnly: true
+          maxLength: 1024
+        default_vehicle_clearance:
+          $ref: '#/components/schemas/DefaultVehicleClearanceEnum'
+      required:
+      - email
+      - id
+      - password
+      - password_confirm
+      - username
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          readOnly: true
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+        email:
+          type: string
+          format: email
+          readOnly: true
+        display_name:
+          type: string
+          readOnly: true
+        default_vehicle_clearance:
+          allOf:
+          - $ref: '#/components/schemas/DefaultVehicleClearanceEnum'
+          readOnly: true
+        basecamp_count:
+          type: integer
+          readOnly: true
+        gear_item_count:
+          type: integer
+          readOnly: true
+      required:
+      - basecamp_count
+      - default_vehicle_clearance
+      - display_name
+      - email
+      - gear_item_count
+      - id
+      - username
+    VehicleClearanceEnum:
+      enum:
+      - tent
+      - awd
+      - 4x4
+      - camper_van
+      type: string
+      description: |-
+        * `tent` - Tent
+        * `awd` - AWD
+        * `4x4` - 4x4
+        * `camper_van` - Camper Van
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: boondock_access
+      description: HttpOnly access-token cookie set by login or register. Unsafe requests
+        (POST, PUT, PATCH, DELETE) must also send an X-CSRFToken header.

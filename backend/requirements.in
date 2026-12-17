@@ -1,0 +1,12 @@
+# Direct dependencies (what we chose). requirements.txt is the pinned result: regenerate it with
+# `pip install -r requirements.in && pip freeze > requirements.txt` after changing this file.
+Django>=5.1,<6.0
+djangorestframework>=3.15
+djangorestframework-simplejwt>=5.3
+psycopg[binary]>=3.2
+requests>=2.32
+django-redis>=5.4
+redis>=5.0
+django-cors-headers>=4.4
+gunicorn>=23.0
+drf-spectacular>=0.28

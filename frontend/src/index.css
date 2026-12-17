@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  /* Palette sampled from the UI-UX mockups. Tweak with a color picker if desired. */
+  --color-ink: #1b1f23;
+  --color-field: #2a3441;
+  --color-field-line: #71839a;
+  --color-olive: #5f6f3a;
+  --color-olive-dark: #4f5d2f;
+  --color-khaki: #a89b7c;
+  --color-cream: #f1ede0;
+  --color-danger: #ef8a82;
+  --color-public: #8aa05a;
+  --color-restricted: #d99a3b;
+  --color-private: #d8645a;
+
+
+  --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --font-sans: "Roboto", system-ui, sans-serif;
+}
+
+body {
+  background-color: var(--color-ink);
+  color: var(--color-cream);
+  font-family: var(--font-sans);
+}
+
+.topo-bg {
+  background-color: var(--color-ink);
+  background-image: url("/topo.svg");
+  background-size: 640px 640px;
+}
+
+/* People who set "reduce motion" in their operating system get no animation or smooth scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* The page's <main> is focused (not clicked) after navigation; it needs no visible ring. */
+main:focus {
+  outline: none;
+}
