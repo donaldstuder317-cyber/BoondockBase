@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import AvatarUploader from '../components/AvatarUploader'
 import Button from '../components/ui/Button'
 import TextField from '../components/ui/TextField'
 import Toast from '../components/ui/Toast'
@@ -78,29 +79,20 @@ export default function ProfilePage() {
           aria-label="Profile summary"
           className="flex flex-col items-center rounded-3xl border border-field-line bg-field/60 p-6 text-center"
         >
-          <svg
-            viewBox="0 0 64 64"
-            className="h-16 w-16 text-khaki"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="32" cy="32" r="26" />
-            <path d="M40 24 L35 35 L24 40 L29 29 Z" fill="currentColor" />
-          </svg>
+          <AvatarUploader />
           <h1 className="mt-3 font-display text-3xl font-semibold uppercase tracking-wide text-cream">
             {user.display_name || user.username}
           </h1>
           <p className="text-khaki">@{user.username}</p>
-          <ul className="mt-4 flex gap-3">
+          <ul className="mt-4 flex flex-wrap justify-center gap-3">
             <li className="rounded-full border border-field-line px-4 py-1 font-display uppercase tracking-wide text-cream">
               {user.basecamp_count} Basecamps
             </li>
             <li className="rounded-full border border-field-line px-4 py-1 font-display uppercase tracking-wide text-cream">
               {user.gear_item_count} Gear Items
+            </li>
+            <li className="rounded-full border border-field-line px-4 py-1 font-display uppercase tracking-wide text-cream">
+              {user.pin_count} Pins
             </li>
           </ul>
         </section>

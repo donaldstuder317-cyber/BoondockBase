@@ -1,10 +1,16 @@
+import logging
+import uuid
+
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
+from django.core.files.storage import default_storage
+from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -17,6 +23,7 @@ from .authentication import enforce_csrf
 from .cookies import clear_auth_cookies, set_auth_cookies
 from .throttles import LoginIdentifierThrottle
 from .serializers import (
+    AvatarUploadSerializer,
     LoginSerializer,
     ProfileUpdateSerializer,
     RegisterSerializer,
@@ -24,6 +31,7 @@ from .serializers import (
 )
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 
 @method_decorator(never_cache, name="dispatch")  # a cached response would skip Set-Cookie
@@ -167,3 +175,57 @@ class ProfileView(APIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         return Response(UserSerializer(user).data)
+
+
+def _remove_file(name):
+    """Best effort: a leftover old photo is untidy, but must never fail the request."""
+    if not name:
+        return
+    try:
+        default_storage.delete(name)
+    except OSError:
+        logger.warning("Could not delete old avatar file")
+
+
+@extend_schema_view(
+    post=extend_schema(
+        summary="Upload a profile photo (replaces the current one)",
+        request={"multipart/form-data": AvatarUploadSerializer},
+        responses={200: UserSerializer, 400: OpenApiResponse(description="Not a usable image"),
+                   429: OpenApiResponse(description="Too many uploads")},
+    ),
+    delete=extend_schema(summary="Remove my profile photo", responses={204: OpenApiResponse(description="Removed")}),
+)
+class AvatarView(APIView):
+    """POST a photo (multipart, field `avatar`) or DELETE it. Always the signed-in user's own."""
+
+    parser_classes = [MultiPartParser]  # a photo upload is never JSON
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "avatar_write"
+
+    def post(self, request):
+        serializer = AvatarUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        new_name = None
+        with transaction.atomic():
+            # Lock the user row so two simultaneous uploads take turns and each sees the real "old" file.
+            user = User.objects.select_for_update().get(pk=request.user.pk)
+            old_name = user.avatar.name
+            # A random, server-chosen name: nothing the user typed ever reaches the file system.
+            user.avatar.save(f"{uuid.uuid4().hex}.jpg", serializer.validated_data["avatar"], save=False)
+            new_name = user.avatar.name
+            try:
+                user.save(update_fields=["avatar"])
+            except Exception:
+                _remove_file(new_name)  # don't leave an orphan if the database write fails
+                raise
+        _remove_file(old_name)
+        return Response(UserSerializer(user).data)
+
+    def delete(self, request):
+        user = request.user
+        old_name = user.avatar.name
+        user.avatar = ""
+        user.save(update_fields=["avatar"])
+        _remove_file(old_name)
+        return Response(status=status.HTTP_204_NO_CONTENT)
