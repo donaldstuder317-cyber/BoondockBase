@@ -75,9 +75,23 @@ export default function AuthProvider({ children }) {
     }
   }, [])
 
+  // Photo upload: multipart form data. The server answers with the updated profile.
+  const uploadAvatar = useCallback(async (file) => {
+    const body = new FormData()
+    body.append('avatar', file)
+    const { data } = await api.post('/auth/profile/avatar/', body)
+    setUser(data)
+    return data
+  }, [])
+
+  const removeAvatar = useCallback(async () => {
+    await api.delete('/auth/profile/avatar/')
+    await refreshUser()
+  }, [refreshUser])
+
     const value = useMemo(
-    () => ({ user, loading, register, login, logout, updateProfile, refreshUser }),
-    [user, loading, register, login, logout, updateProfile, refreshUser],
+    () => ({ user, loading, register, login, logout, updateProfile, refreshUser, uploadAvatar, removeAvatar }),
+    [user, loading, register, login, logout, updateProfile, refreshUser, uploadAvatar, removeAvatar],
   )
 
 

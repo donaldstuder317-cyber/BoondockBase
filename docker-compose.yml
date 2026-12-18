@@ -34,6 +34,7 @@ services:
       - .env
     volumes:
       - ./backend:/app
+      - media_data:/app/media  # uploaded profile photos (survive rebuilds)
     expose:  # only Nginx may reach the API: publishing 8000 would bypass it (and the client-IP trust model)
       - "8000"
     depends_on:
@@ -60,9 +61,11 @@ services:
       - "80:80"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - media_data:/usr/share/nginx/media:ro  # read-only: Nginx can serve photos but never change them
     depends_on:
       - backend
       - frontend
 
 volumes:
   postgres_data:
+  media_data:

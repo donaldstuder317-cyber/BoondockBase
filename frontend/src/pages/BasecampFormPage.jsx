@@ -67,6 +67,7 @@ function BasecampForm({ basecamp }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const [pinCleanup, setPinCleanup] = useState(0) // map pins that will be deleted along with this basecamp
 
   // The location lookup runs when the field is left or Enter is pressed (never per keystroke):
   // Nominatim's usage policy forbids search-as-you-type, and the server caches repeat lookups.
@@ -181,6 +182,17 @@ function BasecampForm({ basecamp }) {
       setErrors(saveErrors(error, isEdit))
     } finally {
       setSaving(false)
+    }
+  }
+
+  const openDelete = async () => {
+    setPinCleanup(0)
+    setConfirmOpen(true)
+    try {
+      const { data } = await api.get(`/basecamps/${basecamp.id}/pin-cleanup/`)
+      setPinCleanup(data.count)
+    } catch {
+      // No count: the dialog still works.
     }
   }
 
@@ -320,7 +332,7 @@ function BasecampForm({ basecamp }) {
 
         {isEdit && (
           <div className="mt-8">
-            <Button type="button" variant="danger" onClick={() => setConfirmOpen(true)}>
+            <Button type="button" variant="danger" onClick={openDelete}>
               Delete Basecamp
             </Button>
           </div>
@@ -331,7 +343,13 @@ function BasecampForm({ basecamp }) {
         <ConfirmDeleteModal
           open={confirmOpen}
           title="Delete basecamp?"
-          message="Delete this basecamp and its gear loadout?"
+          message={
+            pinCleanup > 0
+              ? `Delete this basecamp and its gear loadout? ${pinCleanup} of your map ${
+                  pinCleanup === 1 ? 'pin' : 'pins'
+                } within 10 miles will be deleted too (pins that are also within 10 miles of another basecamp are kept).`
+              : 'Delete this basecamp and its gear loadout?'
+          }
           confirmLabel="Delete"
           busy={deleting}
           error={deleteError}

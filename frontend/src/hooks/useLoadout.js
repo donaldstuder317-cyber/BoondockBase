@@ -106,6 +106,19 @@ export default function useLoadout(basecampId, { onNotice } = {}) {
     setState((prev) => ({ ...prev, items: prev.items.filter((item) => item.id !== id) }))
   }, [])
 
+  // Apply a preset ('add' keeps what you have and skips duplicates; 'replace' swaps the whole list).
+  // The server answers with the complete new list, which becomes the confirmed truth.
+  const applyPreset = useCallback(
+    async (preset, mode) => {
+      const { data } = await api.post(`/basecamps/${basecampId}/items/apply-preset/`, { preset, mode })
+      confirmed.current = new Map(data.items.map((item) => [item.id, item.is_packed]))
+      desired.current = new Map()
+      setState((prev) => ({ ...prev, items: data.items }))
+      return data
+    },
+    [basecampId],
+  )
+
   const current = state.basecampId === basecampId
   return {
     items: current ? state.items : [],
@@ -116,5 +129,6 @@ export default function useLoadout(basecampId, { onNotice } = {}) {
     addItem,
     saveItem,
     removeItem,
+    applyPreset,
   }
 }
