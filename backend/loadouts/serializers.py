@@ -42,3 +42,16 @@ class ItemFilterSerializer(serializers.Serializer):
     """Validates ?category=, so a typo is a 400 instead of a silently empty list."""
 
     category = serializers.ChoiceField(choices=LoadoutItem.Category.choices, required=False)
+
+
+class ApplyPresetSerializer(serializers.Serializer):
+    """Applying a preset takes only WHICH preset and HOW. The items themselves never come from the client."""
+
+    preset = serializers.ChoiceField(choices=[], error_messages={"invalid_choice": "Choose one of the preset loadouts"})
+    mode = serializers.ChoiceField(choices=["add", "replace"], default="add")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .presets import PRESETS_BY_KEY  # imported here: presets.py imports the model
+
+        self.fields["preset"].choices = list(PRESETS_BY_KEY)

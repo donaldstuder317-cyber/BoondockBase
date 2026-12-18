@@ -7,6 +7,7 @@ import FilterChips from '../components/FilterChips'
 import GearItemCard from '../components/GearItemCard'
 import GearItemForm from '../components/GearItemForm'
 import PackingProgressCard from '../components/PackingProgressCard'
+import PresetPicker from '../components/PresetPicker'
 import Button from '../components/ui/Button'
 import Modal from '../components/ui/Modal'
 import Toast from '../components/ui/Toast'
@@ -37,6 +38,7 @@ export default function GearLoadoutPage() {
   const [basecamp, setBasecamp] = useState({ id: null, name: '' })
   const [category, setCategory] = useState('all')
   const [adding, setAdding] = useState(false)
+  const [presetsOpen, setPresetsOpen] = useState(false)
   const [editing, setEditing] = useState(null)
   const [removingIds, setRemovingIds] = useState([])
 
@@ -133,9 +135,14 @@ export default function GearLoadoutPage() {
         )}
 
         {!loadout.loading && !loadout.failed && total === 0 && (
-          <p className="rounded-3xl border border-field-line bg-field/70 p-6 text-center text-lg text-khaki">
-            No gear added yet — tap + Add Gear Item to build your loadout
-          </p>
+          <div className="space-y-4 rounded-3xl border border-field-line bg-field/70 p-6 text-center">
+            <p className="text-lg text-khaki">
+              No gear added yet — tap + Add Gear Item to build your loadout, or start from a ready-made one
+            </p>
+            <Button type="button" onClick={() => setPresetsOpen(true)}>
+              Start from a preset
+            </Button>
+          </div>
         )}
 
         {!loadout.loading && !loadout.failed && total > 0 && visible.length === 0 && (
@@ -162,6 +169,14 @@ export default function GearLoadoutPage() {
         <Button type="button" disabled={loadout.loading || loadout.failed} onClick={() => setAdding(true)}>
           + Add Gear Item
         </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={loadout.loading || loadout.failed}
+          onClick={() => setPresetsOpen(true)}
+        >
+          Preset Loadouts
+        </Button>
       </div>
 
       <Modal open={adding} title="Add Gear Item" onClose={() => setAdding(false)}>
@@ -173,6 +188,28 @@ export default function GearLoadoutPage() {
               await loadout.addItem(values)
               setAdding(false)
               setToast('Item added')
+              refreshUser()
+            }}
+          />
+        )}
+      </Modal>
+
+      <Modal open={presetsOpen} title="Preset Loadouts" onClose={() => setPresetsOpen(false)}>
+        {presetsOpen && (
+          <PresetPicker
+            currentCount={total}
+            onCancel={() => setPresetsOpen(false)}
+            onApply={async (preset, mode) => {
+              const result = await loadout.applyPreset(preset, mode)
+              setPresetsOpen(false)
+              setUndoItem(null) // a new message must not inherit an old Undo button
+              setToast(
+                mode === 'replace'
+                  ? `Loadout replaced: ${result.added} items`
+                  : result.skipped > 0
+                    ? `Added ${result.added} items (${result.skipped} already on your list)`
+                    : `Added ${result.added} items`,
+              )
               refreshUser()
             }}
           />
