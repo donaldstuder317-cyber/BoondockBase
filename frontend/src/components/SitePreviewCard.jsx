@@ -1,4 +1,4 @@
-import { Check, MapPin, Mountain, Truck, X } from 'lucide-react'
+import { Check, Flag, MapPin, Mountain, Truck, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import LandDisclaimer from './LandDisclaimer'
 import LandStatusBadge from './LandStatusBadge'
@@ -10,7 +10,7 @@ const VEHICLE_TEXT = {
   unknown: 'Vehicle access unknown',
 }
 
-function Shell({ title, subtitle, onClose, children }) {
+export function Shell({ title, subtitle, onClose, children }) {
   return (
     <section
       aria-label="Selected location"
@@ -90,7 +90,7 @@ function SiteCard({ site, saveState, savedId, message, onSave, onClose }) {
 }
 
 // A tapped point on empty map: land status and elevation, and a way to turn it into a basecamp.
-function PointCard({ point, onAdd, onClose }) {
+function PointCard({ point, onAdd, onPin, onClose }) {
   const { info } = point
   return (
     <Shell title="Selected point" subtitle={`${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`} onClose={onClose}>
@@ -115,6 +115,10 @@ function PointCard({ point, onAdd, onClose }) {
       </div>
       <Button type="button" onClick={onAdd} disabled={point.loading}>
         Add as Basecamp
+      </Button>
+      <Button type="button" variant="secondary" onClick={onPin}>
+        <Flag aria-hidden="true" className="mr-2 inline" size={22} />
+        Drop a Pin Here
       </Button>
       <LandDisclaimer />
     </Shell>

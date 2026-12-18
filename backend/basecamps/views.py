@@ -1,10 +1,15 @@
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Count, Q
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
+
+from pins.services import CLEANUP_RADIUS_MI, delete_pins_for, pins_to_delete
 
 from .models import Basecamp
 from .permissions import IsOwner
@@ -44,6 +49,23 @@ class BasecampViewSet(viewsets.ModelViewSet):
         if self.action == "list":  # filters apply to the list only, never to one basecamp's detail
             queryset = filter_basecamps(queryset, self.request.query_params)
         return queryset
+
+    def perform_destroy(self, instance):
+        with transaction.atomic():
+            # Take turns with any other delete by this user, so each one sees the basecamps that really remain.
+            get_user_model().objects.select_for_update().get(pk=instance.user_id)
+            instance.refresh_from_db()  # coordinates may have changed while waiting for the lock
+            delete_pins_for(instance)  # only this user's pins, see pins/services.py for the rule
+            instance.delete()
+
+    @extend_schema(
+        summary="How many of my map pins would be deleted along with this basecamp",
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    @action(detail=True, methods=["get"], url_path="pin-cleanup")
+    def pin_cleanup(self, request, pk=None):
+        basecamp = self.get_object()
+        return Response({"count": len(pins_to_delete(basecamp)), "radius_miles": CLEANUP_RADIUS_MI})
 
     @extend_schema(summary="Re-run the elevation and land-status lookups", request=None)
     @action(detail=True, methods=["post"])

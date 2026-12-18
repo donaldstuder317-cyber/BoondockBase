@@ -1,6 +1,8 @@
+import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Fragment, useEffect } from 'react'
-import { CircleMarker, MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { CircleMarker, MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { pinHex } from '../utils/pinColors'
 
 // The same colors as LandStatusBadge, so a pin and its card always agree.
 const PIN_COLORS = {
@@ -11,6 +13,31 @@ const PIN_COLORS = {
   unavailable: '#9aa3ad',
 }
 const pinColor = (status) => PIN_COLORS[status] ?? PIN_COLORS.unavailable
+
+// A user's pin: a flag on a pole, in the pin's color. Built from inline SVG (no image files to load),
+// and cached so every marker of the same color shares one icon.
+const flagIcons = new Map()
+function flagIcon(color, selected) {
+  const key = `${color}:${selected}`
+  if (!flagIcons.has(key)) {
+    const glow = selected ? 'filter:drop-shadow(0 0 4px #f1ede0);' : ''
+    flagIcons.set(
+      key,
+      L.divIcon({
+        className: 'boondock-flag', // replaces Leaflet's default white square
+        iconSize: [30, 38],
+        iconAnchor: [6, 36], // the foot of the pole is the exact spot
+        html:
+          `<svg viewBox="0 0 30 38" width="30" height="38" aria-hidden="true" focusable="false" style="overflow:visible;${glow}">` +
+          '<line x1="6" y1="3" x2="6" y2="36" stroke="#1b1f23" stroke-width="4" stroke-linecap="round"/>' +
+          '<line x1="6" y1="3" x2="6" y2="36" stroke="#f1ede0" stroke-width="1.5" stroke-linecap="round"/>' +
+          `<path d="M6 4 L27 11 L6 19 Z" fill="${pinHex(color)}" stroke="#1b1f23" stroke-width="2" stroke-linejoin="round"/>` +
+          '</svg>',
+      }),
+    )
+  }
+  return flagIcons.get(key)
+}
 
 const DEFAULT_VIEW = { center: [39.5, -98.35], zoom: 4, key: 0 } // the continental US
 
@@ -44,6 +71,9 @@ export default function TopoMap({
   view = DEFAULT_VIEW,
   pins = [],
   selectedId = null,
+  flags = [],
+  selectedFlagId = null,
+  onFlagClick,
   picked = null,
   onPinClick,
   onMapClick,
@@ -82,6 +112,16 @@ export default function TopoMap({
             }}
           />
         </Fragment>
+      ))}
+
+      {flags.map((flag) => (
+        <Marker
+          key={`flag-${flag.id}`}
+          position={[flag.lat, flag.lng]}
+          icon={flagIcon(flag.color, flag.id === selectedFlagId)}
+          title={flag.message}
+          eventHandlers={{ click: () => onFlagClick?.(flag) }}
+        />
       ))}
 
       {picked && (
