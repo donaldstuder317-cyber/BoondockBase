@@ -156,6 +156,30 @@ scripts/            repository checks (.env.example audit)
 
 `main` is always releasable. `dev` is the integration branch. Work happens on `feature-phase-N` branches, merged into `dev` by pull request after CI passes; `dev` is merged into `main` for a release.
 
+## Live site
+
+**https://boondockbase.duckdns.org**: the deployed app (AWS EC2, Docker Compose, HTTPS by Let's Encrypt).
+
 ## Deployment
 
-Production deployment (AWS EC2, HTTPS, Gunicorn behind Nginx) is documented separately and added in the next phase. The production settings are already in place: with `DEBUG=false` the app enforces HTTPS, HSTS and secure cookies, and refuses to start with an unsafe configuration.
+Production runs the same code as development, packaged differently:
+
+| Piece | How |
+| :-- | :-- |
+| Edge | Nginx container: serves the built React app, `/static/` and `/media/`, forwards `/api/` and `/admin/` to Django, terminates TLS, restricts `/admin/` to one IP |
+| API | Gunicorn (2 workers x 4 threads) in a non-root container |
+| Data | PostgreSQL 16 and Redis 7 (password-protected) on the Compose network only; named volumes for the database, uploaded photos and static files |
+| HTTPS | Let's Encrypt certificate, renewed automatically (`scripts/renew_cert.sh`) |
+| Server | AWS EC2 (free tier), Ubuntu 24.04, Docker Engine |
+| DNS | DuckDNS, kept current by `scripts/duckdns_update.sh` |
+
+Files: `docker-compose.prod.yml`, `backend/Dockerfile.prod`, `frontend/Dockerfile.prod`, `nginx/prod.conf.template`, `.env.prod.example` (copy to `.env.prod`; never commit it).
+
+Everyday commands (on the server, from `~/BoondockBase`):
+
+- Deploy the latest `main`, with automatic rollback: `scripts/deploy.sh`
+- Any Compose command: `scripts/dcp.sh ps`, `scripts/dcp.sh logs -f backend`
+- Back up now: `scripts/backup.sh` (nightly at 03:15 UTC, kept 14 days locally and 30 days in a private S3 bucket)
+
+Run `scripts/dcp.sh` commands through the script: it adds the production env file for you.
+
