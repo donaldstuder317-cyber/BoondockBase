@@ -1,0 +1,102 @@
+# Production stack. Run it through scripts/dcp.sh, which adds --env-file .env.prod for you.
+name: boondockbase-prod  # a separate project name: its volumes never mix with your development ones
+
+x-logging: &default-logging  # keep three 10 MB log files per container, not an ever-growing one
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:  # only the database settings: the app's secrets stay out of this container
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # No "ports:" at all. Only containers on this Compose network can reach the database.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    # It is only a cache and a rate-limit counter: no disk snapshots, a memory cap, and a password.
+    command: sh -c 'exec redis-server --requirepass "$$REDIS_PASSWORD" --maxmemory 96mb --maxmemory-policy allkeys-lru --save "" --appendonly no'
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    volumes:
+      - media_data:/app/media          # uploaded profile photos
+      - static_data:/app/staticfiles   # Django admin CSS/JS, copied here by collectstatic
+    expose:  # only Nginx may reach the API
+      - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # --timeout 80 sits just above Nginx's 75 s read timeout (the slowest request is a Scout search).
+    # --max-requests restarts a worker now and then, which caps any slow memory growth.
+    command: gunicorn boondock_proj.wsgi:application --bind 0.0.0.0:8000 --workers 2 --threads 4 --timeout 80 --max-requests 1000 --max-requests-jitter 100
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/api/health/', headers={'Host': 'localhost'}), timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 25s
+    logging: *default-logging
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    ports:  # the ONLY published ports of the whole stack
+      - "80:80"
+      - "443:443"
+    environment:  # filled into the Nginx template when the container starts
+      DOMAIN: ${DOMAIN}
+      ADMIN_ALLOW_IP: ${ADMIN_ALLOW_IP}
+      HSTS_SECONDS: ${HSTS_SECONDS}
+    volumes:
+      - ./nginx/prod.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/proxy_params.conf:/etc/nginx/proxy_params.conf:ro
+      - media_data:/usr/share/nginx/media:ro       # Nginx can serve photos but never change them
+      - static_data:/usr/share/nginx/static:ro
+      - ${CERTS_DIR:-/etc/letsencrypt}:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro       # where Let's Encrypt's renewal challenge files appear
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --header=\"Host: $$DOMAIN\" http://127.0.0.1/nginx-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+volumes:
+  postgres_data:
+  media_data:
+  static_data:
