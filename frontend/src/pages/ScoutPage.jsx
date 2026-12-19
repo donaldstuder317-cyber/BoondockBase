@@ -3,11 +3,16 @@ import { List, Search } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../api/client'
+import ConfirmDeleteModal from '../components/ConfirmDeleteModal'
 import LandStatusBadge from '../components/LandStatusBadge'
+import PinCard from '../components/PinCard'
+import PinForm from '../components/PinForm'
 import SitePreviewCard from '../components/SitePreviewCard'
 import TopoMap from '../components/TopoMap'
+import Modal from '../components/ui/Modal'
 import Toast from '../components/ui/Toast'
 import { useAuth } from '../context/authContext'
+import usePins from '../hooks/usePins'
 import flattenErrors from '../utils/flattenErrors'
 import { distanceMeters } from '../utils/geo'
 import { loadLastSearch, saveLastSearch } from '../utils/lastSearch'
@@ -44,6 +49,11 @@ export default function ScoutPage() {
   const [basecamps, setBasecamps] = useState([]) // my saved basecamps, to recognise saved sites
   const [toast, setToast] = useState('')
   const clearToast = useCallback(() => setToast(''), [])
+  const pinStore = usePins()
+  const [pinDraft, setPinDraft] = useState(null) // { mode: 'create', lat, lng } | { mode: 'edit', pin }
+  const [pinDelete, setPinDelete] = useState(null) // the pin waiting for delete confirmation
+  const [pinBusy, setPinBusy] = useState(false)
+  const [pinError, setPinError] = useState('')
 
   const controllers = useRef({ search: null, point: null })
   const viewKey = useRef(0)
@@ -191,6 +201,56 @@ export default function ScoutPage() {
     })
   }
 
+  const flags = pinStore.pins.map((pin) => ({
+    id: pin.id,
+    lat: pin.latitude,
+    lng: pin.longitude,
+    color: pin.color,
+    message: pin.message,
+  }))
+  const selectedPin = selected?.type === 'pin' ? pinStore.pins.find((pin) => pin.id === selected.id) : null
+
+  const selectFlag = (flag) => {
+    controllers.current.point?.abort()
+    setListOpen(false)
+    setSelected({ type: 'pin', id: flag.id })
+  }
+
+  // Throws on failure: PinForm shows the message and keeps what the user typed.
+  const savePin = async (values) => {
+    if (pinDraft.mode === 'edit') {
+      await pinStore.updatePin(pinDraft.pin.id, values)
+      setToast('Pin updated')
+    } else {
+      const created = await pinStore.createPin({ ...values, latitude: pinDraft.lat, longitude: pinDraft.lng })
+      setSelected({ type: 'pin', id: created.id })
+      setToast('Pin dropped')
+      refreshUser() // keeps the profile's pin count in step
+    }
+    setPinDraft(null)
+  }
+
+  const confirmDeletePin = async () => {
+    setPinBusy(true)
+    setPinError('')
+    try {
+      await pinStore.removePin(pinDelete.id)
+      setPinDelete(null)
+      setSelected(null)
+      setToast('Pin deleted')
+      refreshUser()
+    } catch (error) {
+      if (error.response?.status === 404) {
+        setPinDelete(null) // already gone (another tab): nothing left to do
+        setSelected(null)
+      } else {
+        setPinError("Couldn't delete the pin — try again")
+      }
+    } finally {
+      setPinBusy(false)
+    }
+  }
+
   const picked =
     selected?.type === 'point' ? { lat: selected.lat, lng: selected.lng, status: selected.info?.land_status } : null
 
@@ -225,6 +285,9 @@ export default function ScoutPage() {
           pins={pins}
           selectedId={selected?.type === 'site' ? selected.id : null}
           picked={picked}
+          flags={flags}
+          selectedFlagId={selected?.type === 'pin' ? selected.id : null}
+          onFlagClick={selectFlag}
           onPinClick={(pin) => {
             const site = sites.find((s) => s.id === pin.id)
             if (site) selectSite(site)
@@ -298,9 +361,48 @@ export default function ScoutPage() {
           />
         )}
         {selected?.type === 'point' && (
-          <SitePreviewCard point={selected} onAdd={addPointAsBasecamp} onClose={() => setSelected(null)} />
+          <SitePreviewCard
+            point={selected}
+            onAdd={addPointAsBasecamp}
+            onPin={() => setPinDraft({ mode: 'create', lat: selected.lat, lng: selected.lng })}
+            onClose={() => setSelected(null)}
+          />
+        )}
+        {selectedPin && (
+          <PinCard
+            pin={selectedPin}
+            onEdit={() => setPinDraft({ mode: 'edit', pin: selectedPin })}
+            onDelete={() => {
+              setPinError('')
+              setPinDelete(selectedPin)
+            }}
+            onClose={() => setSelected(null)}
+          />
         )}
       </div>
+
+      <Modal
+        open={Boolean(pinDraft)}
+        title={pinDraft?.mode === 'edit' ? 'Edit Pin' : 'Drop a Pin'}
+        onClose={() => setPinDraft(null)}
+      >
+        {pinDraft && (
+          <PinForm initial={pinDraft.pin} onSubmit={savePin} onCancel={() => setPinDraft(null)} />
+        )}
+      </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(pinDelete)}
+        title="Delete pin?"
+        message={pinDelete ? `Delete the pin \u201c${pinDelete.message}\u201d?` : ''}
+        busy={pinBusy}
+        error={pinError}
+        onConfirm={confirmDeletePin}
+        onCancel={() => {
+          setPinDelete(null)
+          setPinError('')
+        }}
+      />
 
       <Toast message={toast} onDone={clearToast} />
     </main>

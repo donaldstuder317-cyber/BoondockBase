@@ -11,6 +11,9 @@ Pick a spot on a map (or search a town or ZIP), see whether it is on public BLM 
 - **Scout:** discover nearby dispersed campsites on a topographic map, tap any point to inspect its land status and elevation, and save a site as a basecamp in one tap.
 - **Conditions:** current weather and a 7-day forecast with high-wind (gusts of 30 mph or more) and freezing (32°F or lower) advisories.
 - **Gear loadouts:** a packing checklist per basecamp (water and food, power, recovery, shelter) with instant check-off, progress, and Undo for removals.
+- **Preset loadouts:** five ready-made lists (Survivalist, Bushcraft, Cold Weather / Alpine, Overlander, Desert Heat) you can add to a basecamp's list or use to replace it.
+- **Map pins:** drop color-coded flags with short messages ("Water source", "Fishing spot") on the Scout map. Private to you; deleting a basecamp also removes your pins within 10 miles of it, unless another basecamp you keep still covers them.
+- **Profile photo:** upload a photo; the server re-encodes it to a clean 256-pixel square (no hidden metadata).
 - **Accessible and resilient:** WCAG-checked colors, keyboard navigation with a skip link, reduced-motion support, a 404 page and an error boundary.
 
 ## Tech Stack
@@ -105,11 +108,17 @@ Authentication is an HttpOnly JWT cookie. Unsafe requests (POST, PUT, PATCH, DEL
 | POST | `/api/auth/refresh/` | Rotates the session cookies |
 | POST | `/api/auth/logout/` | Ends the session |
 | GET, PATCH | `/api/auth/profile/` | The signed-in user's profile |
+| POST, DELETE | `/api/auth/profile/avatar/` | Upload (multipart, field `avatar`) or remove the profile photo |
 | GET, POST | `/api/basecamps/` | List (filters: `vehicle_clearance`, `land_status`, `min_signal`) or create |
 | GET, PUT, PATCH, DELETE | `/api/basecamps/{id}/` | One basecamp |
 | POST | `/api/basecamps/{id}/reverify/` | Re-run the elevation and land lookups |
 | GET, POST | `/api/basecamps/{id}/items/` | Gear loadout (filter: `category`) |
 | GET, PUT, PATCH, DELETE | `/api/items/{id}/` | One gear item |
+| GET | `/api/loadout-presets/` | The five preset loadouts |
+| POST | `/api/basecamps/{id}/items/apply-preset/` | Apply a preset: `{"preset": key, "mode": "add" or "replace"}` |
+| GET, POST | `/api/pins/` | My map pins (up to 200) |
+| GET, PATCH, DELETE | `/api/pins/{id}/` | One pin (its message and color can change; its position can't) |
+| GET | `/api/basecamps/{id}/pin-cleanup/` | How many pins would be deleted with this basecamp |
 | GET | `/api/scout/land-check/` | Land status of a point |
 | GET | `/api/scout/locate/` | Geocode and verify a place |
 | GET | `/api/scout/conditions/` | Weather, forecast and advisory |
@@ -124,7 +133,8 @@ backend/            Django project
   boondock_proj/    settings, URLs, health check
   users/            accounts, cookie JWT auth, profile
   basecamps/        basecamp model, API, server-side verification
-  loadouts/         gear items
+  loadouts/         gear items and the five preset loadouts
+  pins/             map pins and the basecamp-delete cleanup rule
   scout/            outside-API services (weather, land, geocoding, discovery) and endpoints
 frontend/           React app (src/pages, components, hooks, api, utils)
 nginx/              reverse-proxy configuration

@@ -13,6 +13,7 @@ idna==3.22
 inflection==0.6.1
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
+pillow==13.0.0
 psycopg==3.3.10
 psycopg-binary==3.3.10
 PyJWT==2.15.1

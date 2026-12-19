@@ -4,8 +4,11 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
+
+from .avatars import AvatarError, process_avatar
 
 User = get_user_model()
 
@@ -25,6 +28,8 @@ class UserSerializer(serializers.ModelSerializer):
     # Placeholders until the Basecamp (Phase 3) and LoadoutItem (Phase 5) models exist.
     basecamp_count = serializers.SerializerMethodField()
     gear_item_count = serializers.SerializerMethodField()
+    avatar_url = serializers.SerializerMethodField()
+    pin_count = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -36,6 +41,8 @@ class UserSerializer(serializers.ModelSerializer):
             "default_vehicle_clearance",
             "basecamp_count",
             "gear_item_count",
+            "avatar_url",
+            "pin_count",
         )
         read_only_fields = fields
 
@@ -49,6 +56,14 @@ class UserSerializer(serializers.ModelSerializer):
         from loadouts.models import LoadoutItem
 
         return LoadoutItem.objects.filter(basecamp__user=obj).count()
+
+    @extend_schema_field({"type": "string", "nullable": True})
+    def get_avatar_url(self, obj):
+        return obj.avatar.url if obj.avatar else None  # e.g. /media/avatars/<random>.jpg
+
+    @extend_schema_field(OpenApiTypes.INT)
+    def get_pin_count(self, obj):
+        return obj.pins.count()
 
 
 
@@ -179,3 +194,22 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
                 return super().update(instance, validated_data)
         except IntegrityError:  # concurrent change claimed the same username/email
             raise serializers.ValidationError({"username": IN_USE_MESSAGE})
+
+
+class AvatarUploadSerializer(serializers.Serializer):
+    """The photo upload form. validate_avatar returns the processed JPEG, not the file that was sent."""
+
+    avatar = serializers.FileField(
+        allow_empty_file=False,
+        error_messages={
+            "required": "Choose an image to upload",
+            "invalid": "Choose an image to upload",
+            "empty": "That file is empty",
+        },
+    )
+
+    def validate_avatar(self, upload):
+        try:
+            return ContentFile(process_avatar(upload))
+        except AvatarError as exc:
+            raise serializers.ValidationError(str(exc))

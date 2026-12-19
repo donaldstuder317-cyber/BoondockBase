@@ -11,6 +11,7 @@ urlpatterns = [
     path("api/scout/", include("scout.urls")),
     path("api/", include("basecamps.urls")),
     path("api/", include("loadouts.urls")),
+    path("api/", include("pins.urls")),
     path("api/health/", health, name="health"),
 
 ]

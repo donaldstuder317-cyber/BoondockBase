@@ -103,6 +103,45 @@ paths:
               schema:
                 $ref: '#/components/schemas/User'
           description: ''
+  /api/auth/profile/avatar/:
+    post:
+      operationId: auth_profile_avatar_create
+      description: POST a photo (multipart, field `avatar`) or DELETE it. Always the
+        signed-in user's own.
+      summary: Upload a profile photo (replaces the current one)
+      tags:
+      - auth
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AvatarUpload'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
+        '400':
+          description: Not a usable image
+        '429':
+          description: Too many uploads
+    delete:
+      operationId: auth_profile_avatar_destroy
+      description: POST a photo (multipart, field `avatar`) or DELETE it. Always the
+        signed-in user's own.
+      summary: Remove my profile photo
+      tags:
+      - auth
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: Removed
   /api/auth/refresh/:
     post:
       operationId: auth_refresh_create
@@ -272,6 +311,42 @@ paths:
               schema:
                 $ref: '#/components/schemas/LoadoutItem'
           description: ''
+  /api/basecamps/{basecamp_id}/items/apply-preset/:
+    post:
+      operationId: basecamps_items_apply_preset_create
+      description: 'POST /api/basecamps/<id>/items/apply-preset/ {"preset": "survivalist",
+        "mode": "add" | "replace"}'
+      summary: Add a preset to a basecamp's loadout, or replace the loadout with it
+      parameters:
+      - in: path
+        name: basecamp_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - basecamps
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplyPreset'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ApplyPreset'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ApplyPreset'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/basecamps/{id}/:
     get:
       operationId: basecamps_retrieve
@@ -380,6 +455,31 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/basecamps/{id}/pin-cleanup/:
+    get:
+      operationId: basecamps_pin_cleanup_retrieve
+      description: Full CRUD on the logged-in user's own basecamps. Other users' rows
+        simply don't exist (404).
+      summary: How many of my map pins would be deleted along with this basecamp
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this basecamp.
+        required: true
+      tags:
+      - basecamps
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/basecamps/{id}/reverify/:
     post:
       operationId: basecamps_reverify_create
@@ -499,6 +599,177 @@ paths:
         required: true
       tags:
       - items
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/loadout-presets/:
+    get:
+      operationId: loadout_presets_retrieve
+      description: 'GET /api/loadout-presets/: fixed data, the same for everyone,
+        but only for signed-in users.'
+      summary: The five preset loadouts
+      tags:
+      - loadout-presets
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/pins/:
+    get:
+      operationId: pins_list
+      description: Full CRUD on the signed-in user's own pins. Other users' pins simply
+        don't exist (404).
+      tags:
+      - pins
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Pin'
+          description: ''
+    post:
+      operationId: pins_create
+      description: Full CRUD on the signed-in user's own pins. Other users' pins simply
+        don't exist (404).
+      tags:
+      - pins
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Pin'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Pin'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Pin'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pin'
+          description: ''
+  /api/pins/{id}/:
+    get:
+      operationId: pins_retrieve
+      description: Full CRUD on the signed-in user's own pins. Other users' pins simply
+        don't exist (404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this pin.
+        required: true
+      tags:
+      - pins
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pin'
+          description: ''
+    put:
+      operationId: pins_update
+      description: Full CRUD on the signed-in user's own pins. Other users' pins simply
+        don't exist (404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this pin.
+        required: true
+      tags:
+      - pins
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Pin'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Pin'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Pin'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pin'
+          description: ''
+    patch:
+      operationId: pins_partial_update
+      description: Full CRUD on the signed-in user's own pins. Other users' pins simply
+        don't exist (404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this pin.
+        required: true
+      tags:
+      - pins
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPin'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPin'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPin'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pin'
+          description: ''
+    delete:
+      operationId: pins_destroy
+      description: Full CRUD on the signed-in user's own pins. Other users' pins simply
+        don't exist (404).
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this pin.
+        required: true
+      tags:
+      - pins
       security:
       - cookieAuth: []
       responses:
@@ -647,6 +918,29 @@ paths:
           description: ''
 components:
   schemas:
+    ApplyPreset:
+      type: object
+      description: Applying a preset takes only WHICH preset and HOW. The items themselves
+        never come from the client.
+      properties:
+        preset:
+          $ref: '#/components/schemas/PresetEnum'
+        mode:
+          allOf:
+          - $ref: '#/components/schemas/ModeEnum'
+          default: add
+      required:
+      - preset
+    AvatarUpload:
+      type: object
+      description: The photo upload form. validate_avatar returns the processed JPEG,
+        not the file that was sent.
+      properties:
+        avatar:
+          type: string
+          format: uri
+      required:
+      - avatar
     Basecamp:
       type: object
       properties:
@@ -729,6 +1023,22 @@ components:
         * `power` - Power
         * `recovery` - Recovery
         * `shelter` - Shelter
+    ColorEnum:
+      enum:
+      - blue
+      - purple
+      - teal
+      - pink
+      - orange
+      - white
+      type: string
+      description: |-
+        * `blue` - Blue
+        * `purple` - Purple
+        * `teal` - Teal
+        * `pink` - Pink
+        * `orange` - Orange
+        * `white` - White
     DefaultVehicleClearanceEnum:
       enum:
       - tent
@@ -803,6 +1113,14 @@ components:
       required:
       - identifier
       - password
+    ModeEnum:
+      enum:
+      - add
+      - replace
+      type: string
+      description: |-
+        * `add` - add
+        * `replace` - replace
     PatchedBasecamp:
       type: object
       properties:
@@ -892,6 +1210,37 @@ components:
           type: string
           format: date-time
           readOnly: true
+    PatchedPin:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        latitude:
+          type: number
+          format: double
+          maximum: 90
+          minimum: -90
+        longitude:
+          type: number
+          format: double
+          maximum: 180
+          minimum: -180
+        message:
+          type: string
+          maxLength: 80
+        color:
+          allOf:
+          - $ref: '#/components/schemas/ColorEnum'
+          default: blue
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
     PatchedProfileUpdate:
       type: object
       description: |-
@@ -919,6 +1268,58 @@ components:
           type: string
           writeOnly: true
           maxLength: 1024
+    Pin:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        latitude:
+          type: number
+          format: double
+          maximum: 90
+          minimum: -90
+        longitude:
+          type: number
+          format: double
+          maximum: 180
+          minimum: -180
+        message:
+          type: string
+          maxLength: 80
+        color:
+          allOf:
+          - $ref: '#/components/schemas/ColorEnum'
+          default: blue
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - latitude
+      - longitude
+      - message
+      - updated_at
+    PresetEnum:
+      enum:
+      - survivalist
+      - bushcraft
+      - cold_weather_alpine
+      - overlander
+      - desert_heat
+      type: string
+      description: |-
+        * `survivalist` - survivalist
+        * `bushcraft` - bushcraft
+        * `cold_weather_alpine` - cold_weather_alpine
+        * `overlander` - overlander
+        * `desert_heat` - desert_heat
     Register:
       type: object
       properties:
@@ -979,13 +1380,22 @@ components:
         gear_item_count:
           type: integer
           readOnly: true
+        avatar_url:
+          type: string
+          nullable: true
+          readOnly: true
+        pin_count:
+          type: integer
+          readOnly: true
       required:
+      - avatar_url
       - basecamp_count
       - default_vehicle_clearance
       - display_name
       - email
       - gear_item_count
       - id
+      - pin_count
       - username
     VehicleClearanceEnum:
       enum:

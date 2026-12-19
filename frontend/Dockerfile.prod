@@ -1,0 +1,13 @@
+# Stage 1: build the React app. Node exists only inside this stage and is thrown away afterwards.
+FROM node:20-alpine AS build
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+# The server has 1 GB of RAM: cap Node's heap so the build can't starve the machine.
+ENV NODE_OPTIONS=--max-old-space-size=768
+RUN npm run build
+
+# Stage 2: the final image is only Nginx plus the finished files in /usr/share/nginx/html.
+FROM nginx:stable-alpine
+COPY --from=build /app/dist /usr/share/nginx/html

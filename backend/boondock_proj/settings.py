@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "users",
     "basecamps",
     "loadouts",
+    "pins",
     "scout",
     "drf_spectacular",
 ]
@@ -152,6 +153,8 @@ REST_FRAMEWORK = {
         "scout_discover": "6/min",  # one search can fan out to geocoding, Overpass, elevation and up to 30 land checks
         "basecamp_write": "20/min",  # create/update can trigger the same upstream lookups
         "loadout_write": "120/min",  # no outside APIs here; high enough for fast check-off, low enough to stop abuse
+        "avatar_write": "10/min",  # re-encoding an image is CPU work: keep uploads slow
+        "pin_write": "60/min",  # map pins: no outside APIs, but cap abuse
     },
     # Nginx is the single trusted proxy; use the client IP it appends to X-Forwarded-For.
     "NUM_PROXIES": 1,
@@ -237,3 +240,9 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
 }
+
+# --- Uploaded files (profile photos) -------------------------------------------------------------
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"  # a Docker volume in compose; Nginx serves it read-only
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2_621_440  # uploads above 2.5 MB spool to a temp file instead of RAM
+AVATAR_MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # Nginx allows 6 MB so this message, not a bare 413, is what users see

@@ -188,4 +188,7 @@ class BasecampSerializer(serializers.ModelSerializer):
             validated_data.update(self._verified_fields(query, latitude, longitude))
         elif query != instance.location_query:
             validated_data.update(self._verified_fields(query, None, None))
-        return super().update(instance, validated_data)
+        with transaction.atomic():
+            # Same user-row lock as a basecamp delete: a delete's pin cleanup never reads half-moved coordinates.
+            type(instance.user).objects.select_for_update().get(pk=instance.user_id)
+            return super().update(instance, validated_data)

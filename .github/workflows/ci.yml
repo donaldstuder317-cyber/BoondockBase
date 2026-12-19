@@ -83,3 +83,14 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+
+  deploy-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The production Compose file is valid
+        run: |
+          cp .env.prod.example .env.prod
+          docker compose --env-file .env.prod -f docker-compose.prod.yml config --quiet
+      - name: The production images build
+        run: docker compose --env-file .env.prod -f docker-compose.prod.yml build
