@@ -22,3 +22,6 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .claude/settings.local.json
+# Production secrets and the local HTTPS rehearsal certificate
+.env.prod
+certs-local/
