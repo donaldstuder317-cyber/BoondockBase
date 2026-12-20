@@ -10,6 +10,9 @@ class LoadoutItem(models.Model):
         POWER = "power", "Power"
         RECOVERY = "recovery", "Recovery"
         SHELTER = "shelter", "Shelter"
+        PROTECTION = "protection", "Protection"
+        UTILITIES = "utilities", "Utilities"
+        OTHER = "other", "Other"
 
     basecamp = models.ForeignKey(Basecamp, on_delete=models.CASCADE, related_name="items")
     item_name = models.CharField(max_length=100)

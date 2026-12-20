@@ -9,6 +9,7 @@ import flattenErrors from '../utils/flattenErrors'
 
 const INITIAL_FORM = {
   username: '',
+  display_name: '',
   email: '',
   password: '',
   password_confirm: '',
@@ -67,6 +68,15 @@ export default function RegisterPage() {
           value={form.username}
           onChange={handleChange}
           error={errors.username}
+        />
+        <TextField
+          label="Name (optional)"
+          name="display_name"
+          autoComplete="name"
+          maxLength={60}
+          value={form.display_name}
+          onChange={handleChange}
+          error={errors.display_name}
         />
         <TextField
           label="Email"

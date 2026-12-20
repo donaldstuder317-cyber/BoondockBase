@@ -121,7 +121,7 @@ export default function PresetPicker({ currentCount, onApply, onCancel }) {
       <fieldset className="space-y-2">
         <legend className="mb-1 font-display text-sm uppercase tracking-widest text-khaki">How to apply it</legend>
         <label className="flex cursor-pointer items-start gap-3 text-cream">
-          <input type="radio" name="preset-mode" checked={mode === 'add'} onChange={() => setMode('add')} className="mt-1.5" />
+          <input type="radio" name="preset-mode" checked={mode === 'add'} onChange={() => setMode('add')} className="mt-0.5" />
           <span>
             Add to my list
             <span className="block text-sm text-khaki">Keeps what you have and skips items you already added.</span>
@@ -133,7 +133,7 @@ export default function PresetPicker({ currentCount, onApply, onCancel }) {
             name="preset-mode"
             checked={mode === 'replace'}
             onChange={() => setMode('replace')}
-            className="mt-1.5"
+            className="mt-0.5"
           />
           <span>
             Replace my list

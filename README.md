@@ -10,7 +10,7 @@ Pick a spot on a map (or search a town or ZIP), see whether it is on public BLM 
 - **Basecamps:** save campsites with a vehicle clearance, cell-signal rating and notes. The **server** looks up the elevation and land status, so a client can't fake them. Filter by vehicle, land type and signal.
 - **Scout:** discover nearby dispersed campsites on a topographic map, tap any point to inspect its land status and elevation, and save a site as a basecamp in one tap.
 - **Conditions:** current weather and a 7-day forecast with high-wind (gusts of 30 mph or more) and freezing (32°F or lower) advisories.
-- **Gear loadouts:** a packing checklist per basecamp (water and food, power, recovery, shelter) with instant check-off, progress, and Undo for removals.
+- **Gear loadouts:** a packing checklist per basecamp (water and food, power, recovery, shelter, protection, utilities, other) with instant check-off, progress, and Undo for removals.
 - **Preset loadouts:** five ready-made lists (Survivalist, Bushcraft, Cold Weather / Alpine, Overlander, Desert Heat) you can add to a basecamp's list or use to replace it.
 - **Map pins:** drop color-coded flags with short messages ("Water source", "Fishing spot") on the Scout map. Private to you; deleting a basecamp also removes your pins within 10 miles of it, unless another basecamp you keep still covers them.
 - **Profile photo:** upload a photo; the server re-encodes it to a clean 256-pixel square (no hidden metadata).

@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 TIMEOUT = (3.05, 10)  # (connect, read) seconds. Never call an outside API without a timeout.
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+# Photon (OpenStreetMap data) matches partial words, so it powers type-ahead. Nominatim does not.
+PHOTON_URL = "https://photon.komoot.io/api/"
+US_BBOX = "-179.2,18.8,-66.9,71.5"  # US incl. Alaska and Hawaii; neighbours are filtered out by country code
 OPEN_METEO_ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 PADUS_URL = (
     "https://services.arcgis.com/v01gqwM5QqNysAAi/ArcGIS/rest/services/"
@@ -27,6 +30,12 @@ PADUS_URL = (
 GEOCODE_TTL = 60 * 60 * 24  # 24 hours
 GEOCODE_MISS_TTL = 60 * 60  # remember "not found" for an hour so junk queries don't hammer Nominatim
 NOMINATIM_MIN_INTERVAL = 1  # seconds. Nominatim's usage policy: at most 1 request/second per app.
+NOMINATIM_GATE_WAIT_S = 3  # a request that loses the gate waits this long for it, instead of failing at once
+NOMINATIM_GATE_POLL_S = 0.1
+SUGGEST_TTL = 60 * 60 * 6  # place suggestions change rarely
+SUGGEST_LIMIT = 5
+SUGGEST_FETCH = 10  # ask for extra: results outside the US are dropped
+SUGGEST_MIN_CHARS = 3
 MAX_RESPONSE_BYTES = 1_000_000  # upstream payloads here are tiny; refuse anything huge
 ELEVATION_TTL = 60 * 60 * 24 * 30  # terrain doesn't move: 30 days
 LAND_TTL = 60 * 60 * 24  # 24 hours
@@ -92,6 +101,79 @@ def _valid_point(lat, lon):
     return all(math.isfinite(v) for v in (lat, lon)) and -90 <= lat <= 90 and -180 <= lon <= 180
 
 
+def _acquire_nominatim_slot():
+    """App-wide "one Nominatim request per second" slot (all users share one outbound IP).
+
+    Waits briefly for it instead of failing, so two people typing at once don't see "busy"."""
+    deadline = time.monotonic() + NOMINATIM_GATE_WAIT_S
+    while not cache.add("nominatim:slot", 1, NOMINATIM_MIN_INTERVAL):
+        if time.monotonic() >= deadline:
+            raise ExternalServiceError("geocoder busy")
+        time.sleep(NOMINATIM_GATE_POLL_S)
+
+
+def suggest_places(query):
+    """Up to 5 US place matches (Photon) for text typed so far: [{"label", "latitude", "longitude"}].
+
+    Typed coordinates are echoed back without a network call. Results (including "nothing") are cached.
+    """
+    normalized = " ".join(query.lower().split())
+    if len(normalized) < SUGGEST_MIN_CHARS:
+        return []
+    coords = parse_coordinates(normalized)
+    if coords:
+        lat, lon = round(coords[0], 6), round(coords[1], 6)
+        return [{"label": f"{lat:.4f}, {lon:.4f}", "latitude": lat, "longitude": lon}]
+
+    key = f"suggest:{normalized}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+
+    try:
+        payload = _get_json(
+            PHOTON_URL,
+            {"q": normalized, "limit": SUGGEST_FETCH, "lang": "en", "bbox": US_BBOX},
+            {"User-Agent": settings.APP_USER_AGENT},
+        )
+        features = payload["features"]
+        if not isinstance(features, list):
+            raise ValueError("unexpected suggest payload")
+        suggestions, seen = [], set()
+        for feature in features:
+            props = feature["properties"]
+            if props.get("countrycode") != "US":
+                continue
+            lon, lat = (round(float(v), 6) for v in feature["geometry"]["coordinates"][:2])
+            label = _suggestion_label(props)
+            if not label or not _valid_point(lat, lon) or label in seen:
+                continue
+            seen.add(label)
+            suggestions.append({"label": label, "latitude": lat, "longitude": lon})
+            if len(suggestions) == SUGGEST_LIMIT:
+                break
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        logger.warning("Photon suggest failed (%s)", type(exc).__name__)
+        raise ExternalServiceError("suggestions unavailable") from exc
+
+    cache.set(key, suggestions, SUGGEST_TTL)
+    return suggestions
+
+
+def _suggestion_label(props):
+    """'Flagstaff, Coconino, Arizona' from a Photon result's properties."""
+    parts = []
+    for field in ("name", "street", "county", "state"):
+        value = props.get(field)
+        if isinstance(value, str) and value.strip() and value.strip() not in parts:
+            parts.append(value.strip())
+    label = ", ".join(parts)
+    postcode = props.get("postcode")
+    if label and isinstance(postcode, str) and postcode.strip():
+        label += f" {postcode.strip()}"
+    return label[:200]
+
+
 def geocode(query):
     """ZIP code or place name -> {"lat", "lon", "label"} via Nominatim (US only, cached 24h)."""
     normalized = " ".join(query.lower().split())
@@ -102,9 +184,7 @@ def geocode(query):
             raise LocationNotFound(normalized)
         return cached
 
-    # App-wide limiter: all users share one outbound IP, and Nominatim bans above 1 request/second.
-    if not cache.add("nominatim:slot", 1, NOMINATIM_MIN_INTERVAL):
-        raise ExternalServiceError("geocoder busy")
+    _acquire_nominatim_slot()
 
     try:
         results = _get_json(
