@@ -39,6 +39,30 @@ function flagIcon(color, selected) {
   return flagIcons.get(key)
 }
 
+// A saved basecamp: a tent on a round olive badge. Deliberately unlike the flags (pole + pennant) and the
+// land-status circles, and always drawn for every saved basecamp, so it stays until the basecamp is deleted.
+const basecampIcons = new Map()
+function basecampIcon(selected) {
+  if (!basecampIcons.has(selected)) {
+    const glow = selected ? 'filter:drop-shadow(0 0 4px #f1ede0);' : 'filter:drop-shadow(0 1px 2px rgba(0,0,0,.6));'
+    basecampIcons.set(
+      selected,
+      L.divIcon({
+        className: 'boondock-basecamp',
+        iconSize: [36, 44],
+        iconAnchor: [18, 42], // the point of the pin is the exact spot
+        html:
+          `<svg viewBox="0 0 36 44" width="36" height="44" aria-hidden="true" focusable="false" style="overflow:visible;${glow}">` +
+          '<path d="M18 42 C18 42 3 27 3 16 A15 15 0 0 1 33 16 C33 27 18 42 18 42 Z" fill="#5f6f3a" stroke="#f1ede0" stroke-width="2.5" stroke-linejoin="round"/>' +
+          '<path d="M10 22 L18 9 L26 22 Z" fill="#f1ede0" stroke="#1b1f23" stroke-width="1.5" stroke-linejoin="round"/>' +
+          '<path d="M15.5 22 L18 16.5 L20.5 22 Z" fill="#1b1f23"/>' +
+          '</svg>',
+      }),
+    )
+  }
+  return basecampIcons.get(selected)
+}
+
 const DEFAULT_VIEW = { center: [39.5, -98.35], zoom: 4, key: 0 } // the continental US
 
 // The map only reads `center` / `zoom` when it first appears, so a new `view.key` flies to a new place.
@@ -65,7 +89,7 @@ function ClickCatcher({ onMapClick }) {
 /**
  * Reusable map. pins = [{ id, name, lat, lng, status }] where status is a land status
  * ("public_usfs", "restricted", "unverified", "unavailable"). `picked` is a tapped point.
- * The parent must give it a height (the default is to fill its container).
+ * `basecamps` = [{ id, name, lat, lng }] draws saved basecamps as tent markers. The parent must give it a height (the default is to fill its container).
  */
 export default function TopoMap({
   view = DEFAULT_VIEW,
@@ -74,6 +98,9 @@ export default function TopoMap({
   flags = [],
   selectedFlagId = null,
   onFlagClick,
+  basecamps = [],
+  selectedBasecampId = null,
+  onBasecampClick,
   picked = null,
   onPinClick,
   onMapClick,
@@ -121,6 +148,17 @@ export default function TopoMap({
           icon={flagIcon(flag.color, flag.id === selectedFlagId)}
           title={flag.message}
           eventHandlers={{ click: () => onFlagClick?.(flag) }}
+        />
+      ))}
+
+      {basecamps.map((camp) => (
+        <Marker
+          key={`basecamp-${camp.id}`}
+          position={[camp.lat, camp.lng]}
+          icon={basecampIcon(camp.id === selectedBasecampId)}
+          title={camp.name}
+          zIndexOffset={500}
+          eventHandlers={{ click: () => onBasecampClick?.(camp) }}
         />
       ))}
 

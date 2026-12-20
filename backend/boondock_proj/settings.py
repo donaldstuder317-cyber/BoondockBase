@@ -31,6 +31,8 @@ if not DEBUG and "APP_USER_AGENT" not in os.environ:
 # Public Overpass servers are volunteer-run and often busy, so we try several, in this order.
 OVERPASS_URLS = env_list(
     "OVERPASS_URLS",
+    "https://overpass.openstreetmap.fr/api/interpreter,"
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter,"
     "https://overpass-api.de/api/interpreter,"
     "https://overpass.kumi.systems/api/interpreter,"
     "https://overpass.private.coffee/api/interpreter",
@@ -149,6 +151,7 @@ REST_FRAMEWORK = {
         "profile": "30/min",
         "scout": "30/min",  # land-check, per user; protects the free third-party APIs we proxy
         "scout_locate": "10/min",  # locate fans out to up to 3 upstream calls
+        "scout_suggest": "90/min",  # type-ahead place suggestions; results are cached for 6 hours
         "scout_conditions": "60/min",  # a cache miss is a live Open-Meteo call; the client caches per location
         "scout_discover": "6/min",  # one search can fan out to geocoding, Overpass, elevation and up to 30 land checks
         "basecamp_write": "20/min",  # create/update can trigger the same upstream lookups

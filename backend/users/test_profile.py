@@ -126,3 +126,97 @@ class UsernameRuleTests(APITestCase):
         res = self.client.patch(PROFILE_URL, {"username": "bad name!"}, format="json")
         self.assertEqual(res.status_code, 400)
         self.assertIn("username", res.data)
+
+
+class SpacesInUsernamesTests(APITestCase):
+    """Usernames may be several words: "Trail Blazer"."""
+
+    def setUp(self):
+        cache.clear()
+
+    def register(self, username, email="space@example.com"):
+        return self.client.post(
+            REGISTER_URL,
+            {
+                "username": username,
+                "email": email,
+                "password": PASSWORD,
+                "password_confirm": PASSWORD,
+                "default_vehicle_clearance": "tent",
+            },
+            format="json",
+        )
+
+    def test_register_accepts_a_username_with_spaces_and_can_log_in_with_it(self):
+        res = self.register("Trail Blazer")
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(User.objects.get(email="space@example.com").username, "Trail Blazer")
+        self.client.cookies.clear()
+        login = self.client.post(
+            LOGIN_URL, {"identifier": "trail blazer", "password": PASSWORD}, format="json"
+        )
+        self.assertEqual(login.status_code, 200)
+
+    def test_three_words_are_fine(self):
+        self.assertEqual(self.register("Big Sky Camper").status_code, 201)
+
+    def test_doubled_spaces_and_other_symbols_are_still_rejected(self):
+        for name in ("Trail  Blazer", "Trail Blazer!", "Trail\tBlazer", "Trail @ Blazer", "a b@c.com"):
+            with self.subTest(name):
+                res = self.register(name)
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("username", res.data)
+
+    def test_leading_and_trailing_spaces_are_trimmed(self):
+        self.assertEqual(self.register("  Trail Blazer  ").status_code, 201)
+        self.assertEqual(User.objects.get().username, "Trail Blazer")
+
+    def test_spaced_usernames_are_unique_ignoring_case(self):
+        self.assertEqual(self.register("Trail Blazer").status_code, 201)
+        res = self.register("TRAIL BLAZER", email="other@example.com")
+        self.assertEqual(res.status_code, 400)
+
+    def test_profile_can_change_to_a_username_with_spaces(self):
+        User.objects.create_user(username="trailblazer", email="t@example.com", password=PASSWORD)
+        self.client.post(LOGIN_URL, {"identifier": "trailblazer", "password": PASSWORD}, format="json")
+        res = self.client.patch(
+            PROFILE_URL, {"username": "Trail Blazer", "current_password": PASSWORD}, format="json"
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(User.objects.get().username, "Trail Blazer")
+
+
+class OptionalNameAtSignupTests(APITestCase):
+    """Sign-up takes an optional real name (stored as display_name)."""
+
+    def setUp(self):
+        cache.clear()
+
+    def register(self, **extra):
+        data = {
+            "username": "newcomer",
+            "email": "new@example.com",
+            "password": PASSWORD,
+            "password_confirm": PASSWORD,
+            "default_vehicle_clearance": "tent",
+        }
+        data.update(extra)
+        return self.client.post(REGISTER_URL, data, format="json")
+
+    def test_name_is_saved_and_returned_when_given(self):
+        res = self.register(display_name="Alex Rivera")
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(User.objects.get().display_name, "Alex Rivera")
+        self.assertEqual(res.data["display_name"], "Alex Rivera")
+
+    def test_name_can_be_left_out_or_blank(self):
+        self.assertEqual(self.register().status_code, 201)
+        self.assertEqual(User.objects.get().display_name, "")
+        self.assertEqual(
+            self.register(username="second", email="two@example.com", display_name="").status_code, 201
+        )
+
+    def test_name_longer_than_sixty_characters_is_rejected(self):
+        res = self.register(display_name="x" * 61)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("display_name", res.data)

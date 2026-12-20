@@ -14,6 +14,7 @@ from .services import (
     get_conditions,
     inspect_point,
     resolve_location,
+    suggest_places,
 )
 
 LAT = OpenApiParameter("lat", OpenApiTypes.FLOAT, OpenApiParameter.QUERY, description="Latitude, -90 to 90")
@@ -53,6 +54,22 @@ class LocateView(APIView):
             return Response(
                 {"detail": "Location lookup is unavailable right now — try again"}, status=503
             )
+
+
+@extend_schema_view(get=extend_schema(summary="Place suggestions while typing (Photon, OpenStreetMap data)", parameters=[Q], responses={200: OpenApiTypes.OBJECT}))
+class SuggestView(APIView):
+    """GET /api/scout/suggest/?q=flag  ->  {"results": [{"label", "latitude", "longitude"}, ...]}"""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "scout_suggest"
+
+    def get(self, request):
+        serializer = LocateQuerySerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        try:
+            return Response({"results": suggest_places(serializer.validated_data["q"])})
+        except ExternalServiceError:
+            return Response({"detail": "Place suggestions are unavailable right now — press Enter to search"}, status=503)
 
 
 @extend_schema_view(get=extend_schema(summary="Current weather, 7-day forecast and advisory (Open-Meteo)", parameters=[LAT, LON], responses={200: OpenApiTypes.OBJECT}))

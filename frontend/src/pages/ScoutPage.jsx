@@ -1,12 +1,13 @@
 import axios from 'axios'
-import { List, Search } from 'lucide-react'
+import { List, MapPin, Search, Tent } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import api from '../api/client'
 import ConfirmDeleteModal from '../components/ConfirmDeleteModal'
 import LandStatusBadge from '../components/LandStatusBadge'
 import PinCard from '../components/PinCard'
 import PinForm from '../components/PinForm'
+import { Shell } from '../components/SitePreviewCard'
 import SitePreviewCard from '../components/SitePreviewCard'
 import TopoMap from '../components/TopoMap'
 import Modal from '../components/ui/Modal'
@@ -55,7 +56,10 @@ export default function ScoutPage() {
   const [pinBusy, setPinBusy] = useState(false)
   const [pinError, setPinError] = useState('')
 
-  const controllers = useRef({ search: null, point: null })
+  const [suggestions, setSuggestions] = useState([]) // place matches for the text being typed
+  const [activeSuggestion, setActiveSuggestion] = useState(-1)
+  const skipSuggest = useRef(restored?.query?.trim() ?? '') // text that was set by the page itself, not typed: no suggestions for it
+  const controllers = useRef({ search: null, point: null, suggest: null })
   const viewKey = useRef(0)
 
   // Load my basecamps once. If this fails nothing breaks: the server still refuses duplicates (409).
@@ -73,8 +77,33 @@ export default function ScoutPage() {
     return () => {
       current.search?.abort()
       current.point?.abort()
+      current.suggest?.abort()
     }
   }, [])
+
+  // Type-ahead: after a short pause in typing, ask for place matches.
+  useEffect(() => {
+    const text = query.trim()
+    if (skipSuggest.current === text) return undefined
+    controllers.current.suggest?.abort()
+    if (text.length < 3) return undefined
+    const controller = new AbortController()
+    controllers.current.suggest = controller
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await api.get('/scout/suggest/', { params: { q: text }, signal: controller.signal })
+        setSuggestions(data.results ?? [])
+        setActiveSuggestion(-1)
+      } catch {
+        // Suggestions are a convenience: if they fail, pressing Enter still searches.
+        if (!controller.signal.aborted) setSuggestions([])
+      }
+    }, 400)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [query])
 
   const flyTo = (center, zoom) => {
     viewKey.current += 1
@@ -83,8 +112,43 @@ export default function ScoutPage() {
 
   const runSearch = async (event) => {
     event.preventDefault()
-    const q = query.trim()
+    if (activeSuggestion >= 0 && suggestions[activeSuggestion]) {
+      pickSuggestion(suggestions[activeSuggestion])
+      return
+    }
+    searchFor(query.trim())
+  }
+
+  // Choosing a suggestion searches its exact coordinates, so no second geocoding lookup is needed.
+  const pickSuggestion = (suggestion) => {
+    skipSuggest.current = suggestion.label.trim()
+    setQuery(suggestion.label)
+    closeSuggestions()
+    searchFor(`${suggestion.latitude}, ${suggestion.longitude}`, suggestion.label)
+  }
+
+  const closeSuggestions = () => {
+    controllers.current.suggest?.abort()
+    setSuggestions([])
+    setActiveSuggestion(-1)
+  }
+
+  const onSearchKeyDown = (event) => {
+    if (event.key === 'Escape') {
+      closeSuggestions()
+    } else if (event.key === 'ArrowDown' && suggestions.length > 0) {
+      event.preventDefault()
+      setActiveSuggestion((i) => (i + 1) % suggestions.length)
+    } else if (event.key === 'ArrowUp' && suggestions.length > 0) {
+      event.preventDefault()
+      setActiveSuggestion((i) => (i <= 0 ? suggestions.length - 1 : i - 1))
+    }
+  }
+
+  const searchFor = async (q, savedAs = q) => {
     if (!q) return
+    skipSuggest.current = q
+    closeSuggestions()
     controllers.current.search?.abort()
     const controller = new AbortController()
     controllers.current.search = controller
@@ -96,7 +160,7 @@ export default function ScoutPage() {
     try {
       const { data } = await api.get('/scout/discover/', { params: { q }, signal: controller.signal })
       setResult(data)
-      saveLastSearch(user?.id, q, data)
+      saveLastSearch(user?.id, savedAs, data)
       flyTo([data.center.latitude, data.center.longitude], 10)
       if (data.sites.length === 0) {
         setBanner({
@@ -116,7 +180,6 @@ export default function ScoutPage() {
 
   const sites = result?.sites ?? []
   const selectedSite = selected?.type === 'site' ? sites.find((s) => s.id === selected.id) : null
-  const pins = sites.map((s) => ({ id: s.id, name: s.name, lat: s.latitude, lng: s.longitude, status: s.land_status }))
 
   const selectSite = (site) => {
     controllers.current.point?.abort()
@@ -161,6 +224,23 @@ export default function ScoutPage() {
         distanceMeters(b.latitude, b.longitude, site.latitude, site.longitude) <= SAVED_RADIUS_M,
     )
     return match ? match.id : null
+  }
+
+  // Sites I already saved are drawn as basecamp markers instead of search circles.
+  const pins = sites
+    .filter((site) => !savedIdFor(site))
+    .map((s) => ({ id: s.id, name: s.name, lat: s.latitude, lng: s.longitude, status: s.land_status }))
+
+  // Every saved basecamp keeps its own marker until it is deleted.
+  const basecampMarkers = basecamps
+    .map((b) => ({ id: b.id, name: b.name, lat: Number(b.latitude), lng: Number(b.longitude) }))
+    .filter((b) => Number.isFinite(b.lat) && Number.isFinite(b.lng))
+  const selectedBasecamp = selected?.type === 'basecamp' ? basecamps.find((b) => b.id === selected.id) : null
+
+  const selectBasecamp = (camp) => {
+    controllers.current.point?.abort()
+    setListOpen(false)
+    setSelected({ type: 'basecamp', id: camp.id })
   }
 
   const saveSite = async (site) => {
@@ -256,11 +336,11 @@ export default function ScoutPage() {
 
   return (
     <main className="flex h-[calc(100dvh-5rem)] flex-col bg-ink">
-      <header className="border-b border-field-line px-4 py-3">
+      <header className="relative z-30 border-b border-field-line px-4 py-3">
         <form
           role="search"
           onSubmit={runSearch}
-          className="mx-auto flex max-w-md items-center gap-2 rounded-full border border-field-line bg-field px-4 focus-within:ring-2 focus-within:ring-olive"
+          className="relative mx-auto flex max-w-md items-center gap-2 rounded-full border border-field-line bg-field px-4 focus-within:ring-2 focus-within:ring-olive"
         >
           <Search aria-hidden="true" size={20} className="shrink-0 text-khaki" />
           <label htmlFor="scout-search" className="sr-only">
@@ -272,10 +352,45 @@ export default function ScoutPage() {
             enterKeyHint="search"
             maxLength={200}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              if (event.target.value.trim().length < 3) closeSuggestions()
+            }}
+            onKeyDown={onSearchKeyDown}
+            role="combobox"
+            aria-expanded={suggestions.length > 0}
+            aria-controls="scout-suggestions"
+            aria-autocomplete="list"
+            aria-activedescendant={activeSuggestion >= 0 ? `scout-suggestion-${activeSuggestion}` : undefined}
+            autoComplete="off"
             placeholder="Flagstaff, AZ or ZIP 86001"
             className="min-w-0 flex-1 bg-transparent py-3 text-lg text-cream placeholder:text-cream/60 focus:outline-none"
           />
+          {suggestions.length > 0 && (
+            <ul
+              id="scout-suggestions"
+              role="listbox"
+              aria-label="Place suggestions"
+              className="absolute inset-x-0 top-full z-30 mt-2 max-h-72 overflow-y-auto rounded-3xl border border-field-line bg-field p-2 shadow-2xl"
+            >
+              {suggestions.map((suggestion, index) => (
+                <li
+                  key={`${suggestion.latitude},${suggestion.longitude},${suggestion.label}`}
+                  id={`scout-suggestion-${index}`}
+                  role="option"
+                  aria-selected={index === activeSuggestion}
+                  onMouseDown={(event) => event.preventDefault()} // keep focus in the input
+                  onClick={() => pickSuggestion(suggestion)}
+                  className={`flex cursor-pointer items-start gap-3 rounded-2xl px-3 py-2 text-cream ${
+                    index === activeSuggestion ? 'bg-olive' : 'hover:bg-ink'
+                  }`}
+                >
+                  <MapPin aria-hidden="true" size={18} className="mt-1 shrink-0 text-khaki" />
+                  <span className="min-w-0 break-words">{suggestion.label}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </form>
       </header>
 
@@ -288,6 +403,9 @@ export default function ScoutPage() {
           flags={flags}
           selectedFlagId={selected?.type === 'pin' ? selected.id : null}
           onFlagClick={selectFlag}
+          basecamps={basecampMarkers}
+          selectedBasecampId={selected?.type === 'basecamp' ? selected.id : null}
+          onBasecampClick={selectBasecamp}
           onPinClick={(pin) => {
             const site = sites.find((s) => s.id === pin.id)
             if (site) selectSite(site)
@@ -367,6 +485,24 @@ export default function ScoutPage() {
             onPin={() => setPinDraft({ mode: 'create', lat: selected.lat, lng: selected.lng })}
             onClose={() => setSelected(null)}
           />
+        )}
+        {selectedBasecamp && (
+          <Shell
+            title={selectedBasecamp.name}
+            subtitle={`${Number(selectedBasecamp.latitude).toFixed(5)}, ${Number(selectedBasecamp.longitude).toFixed(5)}`}
+            onClose={() => setSelected(null)}
+          >
+            <p className="flex items-center gap-2 text-khaki">
+              <Tent aria-hidden="true" size={18} className="shrink-0" />
+              Your saved basecamp
+            </p>
+            <Link
+              to={`/basecamps/${selectedBasecamp.id}`}
+              className="block rounded-full bg-olive px-6 py-3 text-center font-display text-xl font-bold uppercase tracking-wide text-cream hover:bg-olive-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream"
+            >
+              View basecamp
+            </Link>
+          </Shell>
         )}
         {selectedPin && (
           <PinCard

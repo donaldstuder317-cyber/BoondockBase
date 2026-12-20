@@ -41,7 +41,7 @@ class PresetDataTests(SimpleTestCase):
                     self.assertTrue(1 <= item["quantity"] <= 99)
                     self.assertIn(item["category"], categories)
 
-    def test_every_preset_covers_all_four_categories(self):
+    def test_every_preset_covers_all_seven_categories(self):
         for preset in PRESETS:
             with self.subTest(preset["key"]):
                 self.assertEqual({i["category"] for i in preset["items"]}, set(LoadoutItem.Category.values))

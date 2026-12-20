@@ -1,3 +1,4 @@
+import itertools
 import json
 import time
 from datetime import date
@@ -304,11 +305,15 @@ class HardeningTests(SimpleTestCase):
         self.assertEqual(get.call_count, 1)
 
     def test_geocoder_is_limited_app_wide_to_one_request_per_second(self):
+        # The second lookup is not failed ("busy"): it waits for the slot, so the two upstream
+        # requests end up at least a second apart.
         with mock.patch("scout.services.requests.get", return_value=fake_response(NOMINATIM_HIT)) as get:
+            started = time.monotonic()
             services.geocode("86001")
-            with self.assertRaises(services.ExternalServiceError):
-                services.geocode("90210")  # different text, so not cached; slot is taken
-        self.assertEqual(get.call_count, 1)
+            services.geocode("90210")  # different text, so not cached; waits for the slot
+            elapsed = time.monotonic() - started
+        self.assertEqual(get.call_count, 2)
+        self.assertGreaterEqual(elapsed, services.NOMINATIM_MIN_INTERVAL * 0.9)
 
     def test_redirects_are_not_followed(self):
         with mock.patch("scout.services.requests.get", return_value=padus()) as get:
@@ -1049,3 +1054,127 @@ class OverpassBudgetTests(SimpleTestCase):
                 services.discover_sites(35.2, -111.65)
         self.assertEqual(post.call_count, 1)  # the second endpoint was skipped
 
+
+
+def photon(name, lon, lat, country="US", **props):
+    return {
+        "geometry": {"type": "Point", "coordinates": [lon, lat]},
+        "properties": {"name": name, "countrycode": country, **props},
+    }
+
+
+PHOTON_MANY = {
+    "features": [
+        photon("Flagstaff", -111.6518, 35.1987, state="Arizona", county="Coconino"),
+        photon("Flagstaff", -111.8125, 52.7117, country="CA", state="Alberta"),  # not in the US
+        photon("Flag Pond", -86.8, 33.5, state="Maryland"),
+        photon("Flagstaff", -111.6518, 35.1987, state="Arizona", county="Coconino"),  # duplicate
+        photon("Bad latitude", 10, 999, state="Nowhere"),
+        {"geometry": {"type": "Point", "coordinates": [1, 2]}, "properties": {"countrycode": "US"}},  # no name
+    ]
+}
+
+
+class SuggestPlacesTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_short_text_needs_no_network(self):
+        with mock.patch("scout.services.requests.get") as get:
+            self.assertEqual(services.suggest_places("fl"), [])
+        get.assert_not_called()
+
+    def test_typed_coordinates_are_echoed_without_network(self):
+        with mock.patch("scout.services.requests.get") as get:
+            result = services.suggest_places("35.2, -111.6")
+        get.assert_not_called()
+        self.assertEqual(result, [{"label": "35.2000, -111.6000", "latitude": 35.2, "longitude": -111.6}])
+
+    @mock.patch("scout.services.requests.get")
+    def test_returns_clean_deduplicated_matches_and_asks_for_five(self, get):
+        get.return_value = fake_response(PHOTON_MANY)
+        result = services.suggest_places("Flag")
+        self.assertEqual(
+            result,
+            [
+                {"label": "Flagstaff, Coconino, Arizona", "latitude": 35.1987, "longitude": -111.6518},
+                {"label": "Flag Pond, Maryland", "latitude": 33.5, "longitude": -86.8},
+            ],
+        )
+        self.assertEqual(get.call_args.args[0], services.PHOTON_URL)
+        self.assertEqual(get.call_args.kwargs["headers"]["User-Agent"], settings.APP_USER_AGENT)
+        self.assertIn("timeout", get.call_args.kwargs)
+
+    @mock.patch("scout.services.requests.get")
+    def test_at_most_five_matches(self, get):
+        get.return_value = fake_response({"features": [photon(f"Flag {n}", -100 - n, 35, state="Texas") for n in range(9)]})
+        self.assertEqual(len(services.suggest_places("Flag")), services.SUGGEST_LIMIT)
+
+    @mock.patch("scout.services.requests.get")
+    def test_results_are_cached_ignoring_case_and_spacing(self, get):
+        get.return_value = fake_response(PHOTON_MANY)
+        services.suggest_places("Flag")
+        services.suggest_places("  flag ")
+        self.assertEqual(get.call_count, 1)
+
+    @mock.patch("scout.services.requests.get", side_effect=requests.ConnectionError("down"))
+    def test_an_upstream_failure_is_an_external_service_error(self, _get):
+        with self.assertRaises(services.ExternalServiceError):
+            services.suggest_places("Flagstaff")
+
+    @mock.patch("scout.services.time.sleep")
+    @mock.patch("scout.services.requests.get")
+    def test_a_taken_nominatim_slot_is_waited_for_not_failed(self, get, _sleep):
+        get.return_value = fake_response(NOMINATIM_HIT)
+        taken = [False, False, True]  # busy twice, then free
+        with mock.patch("scout.services.cache.add", side_effect=taken):
+            result = services.geocode("86001")
+        self.assertEqual(result["lat"], 35.196126)
+
+    @mock.patch("scout.services.time.sleep")
+    def test_the_nominatim_slot_gives_up_after_the_wait(self, _sleep):
+        ticks = itertools.count(0, 2)  # each clock reading jumps 2 s, so the 3 s wait runs out quickly
+        with mock.patch("scout.services.cache.add", return_value=False), mock.patch(
+            "scout.services.time.monotonic", side_effect=lambda: next(ticks)
+        ):
+            with self.assertRaises(services.ExternalServiceError):
+                services.geocode("86001")
+
+
+class SuggestEndpointTests(APITestCase):
+    URL = "/api/scout/suggest/"
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(
+            username="suggester", email="suggest@example.com", password="Sup3r-Secret-Pass!"
+        )
+        self.client.force_authenticate(self.user)
+
+    def test_requires_login(self):
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.URL, {"q": "Flag"}).status_code, 401)
+
+    def test_missing_or_oversized_query_is_a_400(self):
+        self.assertEqual(self.client.get(self.URL).status_code, 400)
+        self.assertEqual(self.client.get(self.URL, {"q": "x" * 201}).status_code, 400)
+
+    @mock.patch("scout.services.requests.get")
+    def test_returns_a_results_list(self, get):
+        get.return_value = fake_response(PHOTON_MANY)
+        res = self.client.get(self.URL, {"q": "Flag"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.data["results"]), 2)
+        self.assertEqual(set(res.data["results"][0]), {"label", "latitude", "longitude"})
+
+    @mock.patch("scout.services.requests.get", side_effect=requests.ConnectionError("down"))
+    def test_an_outage_is_a_503_with_a_helpful_message(self, _get):
+        res = self.client.get(self.URL, {"q": "Flagstaff"})
+        self.assertEqual(res.status_code, 503)
+        self.assertIn("press Enter", res.data["detail"])
+
+    @mock.patch("scout.services.suggest_places", return_value=[])
+    def test_is_throttled_per_user(self, _suggest):
+        for _ in range(90):
+            self.assertEqual(self.client.get(self.URL, {"q": "Flag"}).status_code, 200)
+        self.assertEqual(self.client.get(self.URL, {"q": "Flag"}).status_code, 429)
