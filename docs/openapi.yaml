@@ -916,6 +916,30 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/scout/suggest/:
+    get:
+      operationId: scout_suggest_retrieve
+      description: 'GET /api/scout/suggest/?q=flag  ->  {"results": [{"label", "latitude",
+        "longitude"}, ...]}'
+      summary: Place suggestions while typing (Photon, OpenStreetMap data)
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: Town, ZIP, place or 'lat, lon' (max 200 characters)
+      tags:
+      - scout
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
 components:
   schemas:
     ApplyPreset:
@@ -1017,12 +1041,18 @@ components:
       - power
       - recovery
       - shelter
+      - protection
+      - utilities
+      - other
       type: string
       description: |-
         * `water_food` - Water & Food
         * `power` - Power
         * `recovery` - Recovery
         * `shelter` - Shelter
+        * `protection` - Protection
+        * `utilities` - Utilities
+        * `other` - Other
     ColorEnum:
       enum:
       - blue
@@ -1256,7 +1286,7 @@ components:
           type: string
           description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
             only.
-          pattern: ^[\w.@+-]+$
+          pattern: '^[\w.@+-]+(?: [\w.@+-]+)*$'
           maxLength: 150
         email:
           type: string
@@ -1330,12 +1360,15 @@ components:
           type: string
           description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
             only.
-          pattern: ^[\w.@+-]+$
+          pattern: '^[\w.@+-]+(?: [\w.@+-]+)*$'
           maxLength: 150
         email:
           type: string
           format: email
           maxLength: 254
+        display_name:
+          type: string
+          maxLength: 60
         password:
           type: string
           writeOnly: true

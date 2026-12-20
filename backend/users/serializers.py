@@ -2,7 +2,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
-from django.contrib.auth.validators import UnicodeUsernameValidator
+from django.core.validators import RegexValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
@@ -14,14 +14,22 @@ User = get_user_model()
 
 DUPLICATE_MESSAGE = "An account with that email/username already exists"
 IN_USE_MESSAGE = "Already in use"
-# Keep Django's character rules for usernames; only the unique check is replaced (case-insensitive).
+# Django's character rules for usernames (letters, digits and . @ + - _), plus single spaces between
+# words, so "Trail Blazer" is allowed. No leading, trailing or doubled spaces. The unique check is
+# replaced (case-insensitive).
+username_characters = RegexValidator(
+    regex=r"^[\w.@+-]+(?: [\w.@+-]+)*$",
+    message="Enter a valid username: letters, numbers, single spaces between words, and . + - _ only",
+)
+
+
 def no_at_sign(value):
     """Usernames can't look like emails, or login's email-then-username lookup becomes ambiguous."""
     if "@" in value:
         raise serializers.ValidationError("Usernames can't contain @")
 
 
-USERNAME_VALIDATORS = [UnicodeUsernameValidator(), no_at_sign]
+USERNAME_VALIDATORS = [username_characters, no_at_sign]
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -81,6 +89,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             "id",
             "username",
             "email",
+            "display_name",  # optional
             "password",
             "password_confirm",
             "default_vehicle_clearance",
